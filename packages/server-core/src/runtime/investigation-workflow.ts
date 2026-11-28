@@ -11,7 +11,7 @@ import type { ToolRegistry } from '@cwatch/shared/tools/registry';
 import { ReadPlanSchema, WorkingStateTracker } from './working-state.ts';
 import { SessionTools } from './session-tools.ts';
 import type { RuntimeOptions } from './investigation.ts';
-import { assessSearchSchema, InvestigationProgress, type Recheck } from './investigation-progress.ts';
+import { InvestigationProgress, type Recheck } from './investigation-progress.ts';
 import { inspectFindings, reviewAnalysisSchema, submitAnalysisSchema, submitFindings, type Finding } from './investigation-analysis.ts';
 const empty = { type: 'object', properties: {}, additionalProperties: false };
 const savePlanInputSchema = PlanSchema.omit({ specifiedSources: true, sourceScope: true });
@@ -111,8 +111,7 @@ export class InvestigationWorkflow implements SourceClient {
     ...(this.transcript ? [{ name: 'read_plan', description: 'Read a verified page of the saved plan for this run. No path argument; use nextOffset for subsequent pages.', action: 'analyze' as const, inputSchema: z.toJSONSchema(ReadPlanSchema, { target: 'draft-7' }) }] : []),
     { name: 'save_plan', description: 'Persist and verify a scoped investigation plan, then submit via host callback.' + (this.task.evidencePolicy ? ' Include uniquely identified questions and their required number of distinct candidate URLs. The host copies specified sources from the task.' : ''), action: 'local_draft', inputSchema: z.toJSONSchema(this.task.evidencePolicy ? savePlanInputSchema : legacyPlanInputSchema, { target: 'draft-7' }) },
     ...(this.task.evidencePolicy ? [
-      { name: 'collection_status', description: 'Read required URL attempts, question coverage, assessed search rounds and remaining collection gates.', action: 'analyze' as const, inputSchema: empty },
-      { name: 'assess_search', description: 'Choose relevant returned URLs for the question and exact search query. Also accepts already-read URLs with query omitted. Empty search results are assessed automatically.', action: 'analyze' as const, inputSchema: z.toJSONSchema(assessSearchSchema, { target: 'draft-7' }) },
+      { name: 'collection_status', description: 'Read required URL attempts, question coverage, search rounds and remaining collection gates. Before plan submission, returns plan_not_submitted.', action: 'analyze' as const, inputSchema: empty },
       { name: 'submit_analysis', description: 'Give one verified, conflict, or insufficient finding per planned question, using claim IDs from analyze. Verified findings require supported claims.', action: 'analyze' as const, inputSchema: z.toJSONSchema(submitAnalysisSchema, { target: 'draft-7' }) },
     ] : []),
     { name: 'extract_signal', description: 'Extract a verifiable CompetitorSignal from an already fetched page using a verbatim quote checked against the fetched text/snapshot (publishedAt: ISO-8601 or null).' + (this.task.evidencePolicy ? ' For non-forum pages without a visible author byline (official docs, pricing, changelog), omit authorship or set authorship.role="unknown". Only set a non-unknown role with a verbatim byline copied from the page (required for official_forum posts).' : ''), action: 'analyze', inputSchema: this.task.evidencePolicy ? extractSignalInputSchema : legacyExtractSignalInputSchema },
@@ -149,15 +148,15 @@ export class InvestigationWorkflow implements SourceClient {
       this.plan = plan; this.progress = progress; this.submitted = true; this.trace.emit('plan_submitted', { path: key });
       return { submitted: true, path: key, sources: plan.sources, ...(progress ? { questions: plan.questions, specifiedSources: progress.sources, sourceScope: plan.sourceScope } : {}) };
     }
+    if (name === 'collection_status' && this.task.evidencePolicy && !this.submitted) {
+      return {
+        status: 'plan_not_submitted',
+        submitted: false,
+        instruction: 'Call workflow__save_plan and wait for submitted=true before collecting evidence.',
+      };
+    }
     if (!this.submitted) throw new Error('plan_required');
     if (name === 'collection_status' && this.progress) return this.progress.snapshot();
-    if (name === 'assess_search' && this.progress) {
-      if (this.analyzed && !this.canReworkCollect()) throw Error('collection_already_closed');
-      const input = assessSearchSchema.parse(args);
-      if (this.recheck && input.questionId !== this.recheck.questionId) throw Error('assessment_outside_recheck_scope');
-      this.progress.assess(input);
-      return this.progress.snapshot();
-    }
     if (name === 'extract_signal') {
       if (this.drafted) throw new Error('already_drafted');
       if (this.analyzed && !this.canReworkCollect()) throw new Error('already_analyzed');
@@ -402,7 +401,7 @@ export class InvestigationWorkflow implements SourceClient {
         const title = this.plan!.questions!.find(question => question.id === finding.questionId)!.question;
         return `- ${title}（${statuses[finding.status]}）\n  ${finding.conclusion.replace(/\r?\n/g, ' ')}${finding.status === 'verified' ? ' [' + finding.claimIds.join('、') + ']' : ''}`;
       }).join('\n') : draft.narrative!;
-      const reasons = { candidate_coverage: '候选覆盖完成', no_new_candidates: '两种策略均无新增候选', budget: '达到工具预算', source_unavailable: '来源或工具不可用', pending: '待查' };
+      const reasons: Record<string, string> = { candidate_coverage: '候选覆盖完成', no_new_candidates: '多策略搜索无新增结果', search_saturated: '已尝试多种搜索策略', search_limit: '达到单问题搜索上限', budget: '达到工具预算', source_unavailable: '来源或工具不可用', pending: '待查' };
       const sourceStates: Record<string, string> = { evidence_found: '已取得核验证据', read: '已读取，暂无核验证据', empty: '已读取，结果为空', failed: '无法访问', not_attempted: '未查' };
       const progressText = this.collection ? '\n## 搜索结束依据\n\n' + this.collection.questions.map(question => `- ${question.question} · ${reasons[question.stopReason]} · 候选 ${question.candidates.length}/${question.required}`).concat(this.collection.sources.map(source => `- ${source.url} · ${sourceStates[source.status]}`)).join('\n') + '\n' : '';
       const approvedEvidence = new Set(claims.flatMap(claim => claim.evidenceIds));

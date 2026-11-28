@@ -76,7 +76,7 @@ const startSchema = z.object({
 const active = (status: RunSnapshot['status']) => ['preparing','running','awaiting_approval','awaiting_user','cancelling'].includes(status);
 const investigationToolStages = new Map([
   ['workflow__save_plan', 0],
-  ['web_search', 1], ['web_fetch', 1], ['workflow__collection_status', 1], ['workflow__assess_search', 1], ['workflow__extract_signal', 1],
+  ['web_search', 1], ['web_fetch', 1], ['workflow__collection_status', 1], ['workflow__extract_signal', 1],
   ['workflow__analyze', 2], ['workflow__submit_analysis', 2],
   ['workflow__review', 3], ['workflow__draft', 4],
 ]);

@@ -7,8 +7,7 @@ export function investigationDecisions(task: CompetitorTask): Decision[] {
   const tracked = Boolean(task.evidencePolicy), url = task.evidencePolicy?.sources[0]?.url ?? releaseUrl;
   return [
     { kind: 'call_tool', name: 'workflow__save_plan', args: { taskId: task.taskId, objective: 'Protocol fixture investigation', sources: task.allowedSources, queries: ['Node.js releases'], evidenceRequirements: ['URL', 'publication time', 'fixture provenance'], window: { start: task.window.start, end: task.window.end }, ...(tracked ? { questions: [{ id: 'release', question: '哪个版本已发布？', candidatesRequired: 1 }] } : {}) } },
-    { kind: 'call_tool', name: 'web_fetch', args: { url } },
-    ...(tracked ? [{ kind: 'call_tool' as const, name: 'workflow__assess_search', args: { questionId: 'release', candidateUrls: [url] } }] : []),
+    { kind: 'call_tool', name: 'web_fetch', args: { url, ...(tracked ? { questionId: 'release' } : {}) } },
     { kind: 'call_tool', name: 'workflow__analyze', args: {} },
     ...(tracked ? [{ kind: 'call_tool' as const, name: 'workflow__submit_analysis', args: {} }] : []),
     { kind: 'call_tool', name: 'workflow__review', args: tracked ? { assessments: [{ questionId: 'release', checks: reviewChecks }] } : {} },
