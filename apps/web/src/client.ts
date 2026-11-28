@@ -274,7 +274,7 @@ function parseDomains(raw: string): string[] {
 const DEPTH_PRESETS = {
   fast: { label: '快速速览', tokens: 250000, summary: '25 万 tokens' },
   standard: { label: '标准核验', tokens: 750000, summary: '75 万 tokens' },
-  deep: { label: '深度穷举', tokens: 1500000, summary: '150 万 tokens' },
+  deep: { label: '深度穷举', tokens: 200_000_000, summary: '2 亿 tokens' },
 } as const;
 type DepthPresetKey = keyof typeof DEPTH_PRESETS;
 
@@ -962,9 +962,13 @@ async function retryCurrentRun(): Promise<void> {
   renderRun();
   try {
     const task = structuredClone(sourceRun.task);
+    const investigation = isInvestigation(task);
     if (sourceRun.mode === 'live') {
-      task.taskId = (isInvestigation(task) ? 'web-' : 'task-') + Date.now();
+      task.taskId = (investigation ? 'web-' : 'task-') + Date.now();
     }
+    const maxTokens = investigation
+      ? Math.max(Number($<HTMLInputElement>('tokens').value) || DEPTH_PRESETS.deep.tokens, 100)
+      : DEPTH_PRESETS.standard.tokens;
     const input: RunStartInput = {
       profile: sourceRun.profile,
       mode: sourceRun.mode,
@@ -972,19 +976,19 @@ async function retryCurrentRun(): Promise<void> {
       ...(sourceRun.projectId ? { projectId: sourceRun.projectId } : {}),
       ...(sourceRun.model ? { model: sourceRun.model } : {}),
       ...(sourceRun.conversation ? { conversation: true } : {}),
-      ...(sourceRun.mode === 'live' && isInvestigation(task) ? { requirePlanApproval: true } : {}),
+      ...(sourceRun.mode === 'live' && investigation ? { requirePlanApproval: true } : {}),
       task,
       skills: [...document.querySelectorAll<HTMLInputElement>('input[name=skill]:checked')].map(inputEl => inputEl.value),
       limits: buildRunLimits(
         Number($<HTMLInputElement>('tool-timeout').value) || 120,
-        Math.max(Number($<HTMLInputElement>('tokens').value) || DEPTH_PRESETS.standard.tokens, 100),
+        maxTokens,
       ),
     };
     const nextRun = await startRunApi(input);
     state.runs.unshift(nextRun);
     selectRun(nextRun);
     $('run-title').focus();
-    announce(isInvestigation(task) ? '已重新启动调查。' : '已重新启动任务。');
+    announce(investigation ? '已重新启动调查。' : '已重新启动任务。');
   } catch (error) {
     alertError(error);
   } finally {

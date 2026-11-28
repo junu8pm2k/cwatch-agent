@@ -62,9 +62,10 @@ check('contract', 'Default and RunService tool budgets scale with depth tiers an
     assert.throws(() => service.start({ profile: 'agent', mode: 'replay', permission: 'explore', limits: { maxToolCalls: 481 } }));
     assert.throws(() => service.start({ profile: 'agent', mode: 'replay', permission: 'explore', limits: { maxSteps: 181 } }));
     assert.throws(() => service.start({ profile: 'agent', mode: 'replay', permission: 'explore', limits: { maxConsecutiveToolFailures: 21 } }));
+    assert.throws(() => service.start({ profile: 'standard', mode: 'replay', permission: 'explore', limits: { maxTokens: 200_000_001 } }));
 
-    const runLimits = async (limits?: Parameters<RunService['start']>[0]['limits']) => {
-      const started = service.start({ profile: 'agent', mode: 'replay', permission: 'explore', ...(limits ? { limits } : {}) });
+    const runLimits = async (limits?: Parameters<RunService['start']>[0]['limits'], profile = 'agent') => {
+      const started = service.start({ profile, mode: 'replay', permission: 'explore', ...(limits ? { limits } : {}) });
       const finished = await service.wait(started.id);
       const events = new FileStore(resolve(data.root, 'runs', started.id)).lines<TraceEvent>('traces/' + finished.traceRunId + '.jsonl');
       assert.deepEqual(validateTrace(events), []);
@@ -87,10 +88,12 @@ check('contract', 'Default and RunService tool budgets scale with depth tiers an
     assert.equal(fast.maxToolCalls, 80);
     assert.equal(fast.maxSameToolCalls, 80);
 
-    const deep = await runLimits({ maxTokens: 1_500_000 });
+    const deep = await runLimits({ maxTokens: 200_000_000 }, 'standard');
+    assert.equal(deep.maxTokens, 200_000_000);
     assert.equal(deep.maxSteps, 120);
     assert.equal(deep.maxToolCalls, 300);
     assert.equal(deep.maxSameToolCalls, 300);
+    assert.deepEqual(await runLimits(undefined, 'standard'), deep);
 
     const explicit = await runLimits({ timeoutMs: 300_000, maxTokens: 400_000, maxSteps: 50, maxToolCalls: 60, maxSameToolCalls: 22, maxConsecutiveToolFailures: 6 });
     assert.equal(explicit.timeoutMs, 300_000);

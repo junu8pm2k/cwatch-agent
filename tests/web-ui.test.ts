@@ -928,11 +928,15 @@ check('integration','Web UI investigation form quick date presets and 3-tier dep
     // Each depth preset's visible budget matches the form values when selected.
     const standard=h.page.getByRole('button',{name:'标准核验 750k',exact:true});
     const fast=h.page.getByRole('button',{name:'快速浏览 250k',exact:true});
-    const deep=h.page.getByRole('button',{name:'深入调查 1.5M',exact:true});
+    const deep=h.page.getByRole('button',{name:'深入调查 200M',exact:true});
     assert.equal(await fast.isVisible(),false);
     await h.ui.openSettings();
     const toolTimeout=h.page.getByLabel('单次工具超时（秒）');
     assert.equal(await toolTimeout.inputValue(),'120');
+    assert.equal(await h.page.locator('#tokens').inputValue(),'200000000');
+    assert.equal(await h.page.locator('#tokens').getAttribute('max'),'200000000');
+    assert.equal(await deep.getAttribute('aria-pressed'),'true');
+    await standard.click();
     assert.equal(await h.page.locator('#tokens').inputValue(),'750000');
     assert.equal(await standard.getAttribute('aria-pressed'),'true');
     await fast.click();
@@ -943,7 +947,7 @@ check('integration','Web UI investigation form quick date presets and 3-tier dep
     assert.equal(await fast.getAttribute('aria-pressed'),'true');
     await deep.click();
     assert.equal(await toolTimeout.inputValue(),'75');
-    assert.equal(await h.page.locator('#tokens').inputValue(),'1500000');
+    assert.equal(await h.page.locator('#tokens').inputValue(),'200000000');
     assert.equal(await deep.getAttribute('aria-pressed'),'true');
 
     // A custom token budget clears the active depth preset.
