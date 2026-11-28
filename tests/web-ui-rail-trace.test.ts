@@ -516,7 +516,8 @@ registerCase('integration', 'Workbench retires custom trace drawer and renders s
     assert.ok(collectText.includes('2 / 2（1 跳过）'), 'Collect success/failure/skipped counts must match stage-1 tool outcomes');
     const collectBatch = collectDetail.locator('.step-batch[data-batch-id="batch-1"]');
     await collectBatch.waitFor({ state: 'visible' });
-    assert.ok((await collectBatch.locator('.step-pill.cat-batch').innerText()).includes('并行 ×3'));
+    assert.equal(await collectBatch.getByText(/调用 3 项工具/).count(), 1);
+    assert.doesNotMatch(await collectBatch.locator('.step-batch-head').innerText(), /并行/);
     assert.equal(await collectBatch.locator('.step-tree-item').count(), 3);
 
     // Process tab also renders parallel tool batches as file trees with expandable error detail
@@ -524,7 +525,9 @@ registerCase('integration', 'Workbench retires custom trace drawer and renders s
     const processBatch = h.page.locator('#process-content .step-batch[data-batch-id="batch-1"]');
     await processBatch.waitFor({ state: 'visible' });
     assert.equal(await processBatch.locator('.step-tree-item').count(), 3);
-    assert.ok((await processBatch.locator('.step-batch-head').innerText()).includes('2 成功 · 1 异常'));
+    const processBatchHeading = await processBatch.locator('.step-batch-head').innerText();
+    assert.match(processBatchHeading, /2 成功 · 1 异常/);
+    assert.doesNotMatch(processBatchHeading, /并行/);
     await processBatch.locator('.step-tree-item.state-failed summary').click();
     assert.ok((await processBatch.locator('.step-tree-item.state-failed .error-pre').innerText()).includes('timeout: upstream fetch timed out'));
 
