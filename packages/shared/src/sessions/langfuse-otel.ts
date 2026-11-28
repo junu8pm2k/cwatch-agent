@@ -98,6 +98,21 @@ function authHeader(config: Pick<LangfuseConfig, 'publicKey' | 'secretKey'>): st
   return 'Basic ' + Buffer.from(config.publicKey + ':' + config.secretKey).toString('base64');
 }
 
+async function resolveTraceProject(config: LangfuseConfig, transport: typeof fetch): Promise<void> {
+  if (config.projectId) return;
+  try {
+    const response = await transport(config.baseUrl + '/api/public/projects', {
+      headers: { Authorization: authHeader(config) },
+      redirect: 'error',
+      signal: AbortSignal.timeout(config.timeoutMs),
+    });
+    if (!response.ok) return;
+    const { data } = record(await response.json());
+    const projectId = Array.isArray(data) && data.length === 1 ? record(data[0]).id : undefined;
+    if (typeof projectId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(projectId)) config.projectId = projectId;
+  } catch { /* An unavailable project lookup leaves the generic Trace link available. */ }
+}
+
 function upsertOtlpStringAttr(attributes: Array<{ key: string; value: Record<string, unknown> }>, key: string, stringValue: string): void {
   const existing = attributes.find(attr => attr.key === key);
   if (existing) existing.value = { stringValue };
@@ -228,6 +243,7 @@ export class LangfuseOtlpHttpExporter implements SpanExporter {
     private readonly config: LangfuseConfig,
     private readonly redactor: Redactor,
     private readonly transport: typeof fetch = fetch,
+    private readonly onExport?: (spans: ReadableSpan[]) => void,
   ) {}
   export(spans: ReadableSpan[], resultCallback: (result: ExportResult) => void): void {
     const resourceSpans = serializeSpansToOtlp(spans);
@@ -237,6 +253,7 @@ export class LangfuseOtlpHttpExporter implements SpanExporter {
       .then(() => {
         this.exportedSpans += batchCount;
         resultCallback({ code: ExportResultCode.SUCCESS });
+        try { this.onExport?.(spans); } catch { /* A status observer cannot invalidate the export. */ }
       })
       .catch(error => {
         const message = error instanceof Error ? error.message : '';
@@ -248,7 +265,7 @@ export class LangfuseOtlpHttpExporter implements SpanExporter {
   async forceFlush(): Promise<void> {}
 }
 
-/** Local OTLP Span file exporter for keyless CI containers (100% isomorphic with live export). */
+/** Local OTLP span file exporter for keyless CI containers. */
 export class OtlpFileSpanExporter implements SpanExporter {
   readonly resourceSpans: Record<string, unknown>[] = [];
   exportedSpans = 0;
@@ -338,6 +355,7 @@ export interface LangfuseRunTracerOptions {
   redactor: Redactor;
   env?: NodeJS.ProcessEnv;
   transport?: typeof fetch;
+  onLiveTraceReady?: (info: LangfuseLiveInfo) => void;
   otelFilePath?: string;
   environment?: string;
   release?: string;
@@ -474,7 +492,14 @@ export class LangfuseRunTracer {
         mask,
       });
     } else if (config) {
-      this.httpExporter = new LangfuseOtlpHttpExporter(config, { clean: combinedClean } as Redactor, this.transport);
+      const onReady = options.onLiveTraceReady;
+      const project = onReady ? resolveTraceProject(config, this.transport) : undefined;
+      this.httpExporter = new LangfuseOtlpHttpExporter(config, { clean: combinedClean } as Redactor, this.transport, spans => {
+        if (!onReady || !project || !spans.some(span => span.name === 'agent.start' && !span.parentSpanContext)) return;
+        void project.then(() => {
+          if (!this.finished) onReady(this.liveInfo());
+        }).catch(() => { /* A status observer cannot invalidate the export. */ });
+      });
       this.processor = new LangfuseSpanProcessor({
         exporter: this.httpExporter,
         publicKey: config.publicKey,
@@ -641,6 +666,11 @@ export class LangfuseRunTracer {
     for (const [k, v] of Object.entries(input.extraMetadata ?? {})) {
       traceAttrs[`${LangfuseOtelSpanAttributes.TRACE_METADATA}.${k}`] = this.redactor.clean(v);
     }
+    // Langfuse can locate the trace once it receives a closed root observation.
+    const traceRoot = this.config ? this.startObs('agent.start', 'span', {
+      input: cleanedTask,
+      metadata: { runId: input.runId, taskId: input.taskId },
+    }, undefined, traceAttrs) : undefined;
     this.rootSpan = this.startObs('agent.run', 'agent', {
       input: cleanedTask,
       metadata: {
@@ -653,7 +683,8 @@ export class LangfuseRunTracer {
         ...(input.agentPrompts ? { agentPrompts: input.agentPrompts } : {}),
         ...(input.extraMetadata ?? {}),
       },
-    }, undefined, traceAttrs);
+    }, traceRoot, traceAttrs);
+    traceRoot?.end();
   }
 
   startTurn(iteration: number, info: { contextChars?: number; toolCount?: number; promptInput?: unknown } = {}): void {

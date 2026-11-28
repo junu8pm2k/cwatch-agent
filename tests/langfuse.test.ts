@@ -201,12 +201,16 @@ check('integration', 'Live runtime streams official Langfuse v4 OTel tree and sc
     const firstTraceSpans = traceBodies
       .flatMap(body => collectOtlpSpans(body.resourceSpans))
       .filter(s => s.traceId === firstTraceId);
+    const start = firstTraceSpans.find(s => s.name === 'agent.start')!;
     const root = firstTraceSpans.find(s => s.name === 'agent.run')!;
     const turn1 = firstTraceSpans.find(s => s.name === 'turn.1')!;
     const tool = firstTraceSpans.find(s => s.name === 'mcp__fixture__lookup')!;
     const guardrail = firstTraceSpans.find(s => s.name === 'guardrail.mcp__fixture__lookup')!;
     const backend = firstTraceSpans.find(s => s.name === 'backend.fixture.backend')!;
-    assert.ok(root && turn1 && tool && guardrail && backend);
+    assert.ok(start && root && turn1 && tool && guardrail && backend);
+    assert.equal(firstTraceSpans.filter(s => !s.parentSpanId).length, 1);
+    assert.equal(start.parentSpanId || undefined, undefined);
+    assert.equal(root.parentSpanId, start.spanId);
     assert.equal(turn1.parentSpanId, root.spanId);
     assert.equal(tool.parentSpanId, turn1.spanId);
     assert.equal(guardrail.parentSpanId, turn1.spanId);

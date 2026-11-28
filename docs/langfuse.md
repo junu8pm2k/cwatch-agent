@@ -19,7 +19,8 @@ LANGFUSE_TIMEOUT_MS=5000
 
 全链路只维护一套 OTel/Langfuse 埋点（实现见 `packages/shared/src/sessions/langfuse-otel.ts`），以嵌套观测树呈现在 Langfuse Tree 视图中：
 
-- `agent.run`（`agent`）：任务输入、最终输出、模式、权限、自动 Tags 与运行级 Scores。
+- 真实上报先发送 `agent.start`（`span`）作为根观测。后续 `agent.run` 挂在其下，共用同一个 Trace。
+- `agent.run`（`agent`）：任务输入、运行耗时、最终输出、模式、权限、自动 Tags 与运行级 Scores。
   - `turn.<N>`（`chain`）：单个模型决策轮次。
     - `context.prepare`（`span`）：窗口 token 压力、snip/microcompact 统计。
       - `memory.update`（`span`）→ `memory.attempt.<k>`（`generation`）：会话记忆增量维护与重试/降级/熔断记录。
@@ -52,7 +53,7 @@ npm run probe:langfuse
 
 ## 工作台直达与失败处理
 
-配置 Langfuse 后，Web 工作台顶栏与阶段详情区直接展示「Langfuse Trace」跳转链接（运行中显示「实时」，新标签页打开）；不再维护本地自研 Trace 抽屉。本地 `traces/<runId>.jsonl` 继续保留，供工作台实时执行轨迹、状态重放与安全审计校验使用。
+配置 Langfuse 后，首批观测被接收时，Web 工作台会显示「Langfuse Trace（实时）」跳转链接。未配置 `LANGFUSE_PROJECT_ID` 时，工作台尝试从项目 API 获取项目 ID，无法获取时使用通用链接。后续已结束的观测按批次上报，显示时间取决于 Langfuse 的处理进度。本地 `traces/<runId>.jsonl` 供工作台实时执行轨迹、状态重放与安全审计校验使用。
 
 密钥只在宿主用于鉴权，不传给 Pi 子进程或评测容器。上报最多等待 `LANGFUSE_TIMEOUT_MS`（默认 5 秒，最大 30 秒），失败不会阻断或改变主任务状态；结果中的 `langfuse` 字段记录 `disabled`/`exported`/`failed` 及 `traceUrl`，并落盘 `traces/<runId>.langfuse.json`。断网或进程崩溃后，仍可从本地完整有效日志手动补传：
 

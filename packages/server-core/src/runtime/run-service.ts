@@ -13,8 +13,6 @@ import { proxyToolName, registeredToolName } from '@cwatch/shared/tools/tool-nam
 import { FileStore } from '@cwatch/shared/sessions/storage';
 import { Redactor, Trace, type TraceEvent } from '@cwatch/shared/sessions/trace';
 import type { StructuredTrace } from '@cwatch/shared/sessions/structured-trace';
-import { langfuseTraceUrl, readLangfuseConfig } from '@cwatch/shared/config/langfuse';
-import { langfuseTraceId } from '@cwatch/shared/sessions/langfuse';
 import { UserMcpStore, mcpSecrets } from '@cwatch/shared/mcp/storage';
 import { UserMcpSource } from '@cwatch/shared/mcp/source';
 import { SkillStore, parseSkill } from '@cwatch/shared/skills/storage';
@@ -301,6 +299,11 @@ export class RunService {
           maxConsecutiveToolFailures:input.limits.maxConsecutiveToolFailures,
           builtinTools:!isInvestigationTask(task),
           workspaceRoot:this.root,initialGaps,userSkills,secrets,onEvent:event=>this.onTrace(run,event),
+          onLiveTraceReady: info => {
+            if (!active(run.view.status)) return;
+            run.view.langfuse = info;
+            this.changed(run);
+          },
           ...(input.conversation?{nextUserMessage:(answer:RunResult,turnSignal:AbortSignal)=>this.awaitUserMessage(run,answer,turnSignal)}:{}),
           onPlanSubmitted: async (plan, path, planSignal) => {
             const planHash = hash(plan);
@@ -357,22 +360,8 @@ export class RunService {
   private onTrace(run:Managed,event:TraceEvent):void {
     run.view.traceRunId=event.runId;
     if (event.type === 'run_started') {
-      if (run.view.mode === 'live') {
-        try {
-          const lf = readLangfuseConfig();
-          if (lf) {
-            const traceId = langfuseTraceId(event.runId);
-            run.view.langfuse = { status: 'streaming', traceId, traceUrl: langfuseTraceUrl(lf.baseUrl, traceId, lf.projectId) };
-          } else {
-            run.view.langfuse = { status: 'disabled' };
-          }
-        } catch (error) {
-          run.view.langfuse = { status: 'failed', error: run.redactor.clean(error instanceof Error ? error.message : 'langfuse_config: invalid configuration') };
-        }
-        this.changed(run);
-      } else {
-        run.view.langfuse = { status: 'disabled' };
-      }
+      if (run.view.mode === 'replay') run.view.langfuse = { status: 'disabled' };
+      else this.changed(run);
       return;
     }
     const task = run.view.task;
