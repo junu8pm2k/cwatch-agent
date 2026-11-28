@@ -493,6 +493,19 @@
   </div>
 </section>
 
+<dialog id="delete-run-dialog" class="modal-dialog delete-run-dialog" aria-labelledby="delete-run-title" aria-describedby="delete-run-warning">
+  <div class="modal-head">
+    <h2 id="delete-run-title">删除会话</h2>
+  </div>
+  <div class="modal-body">
+    <p id="delete-run-warning" class="modal-sub"></p>
+  </div>
+  <form method="dialog" class="modal-foot">
+    <button type="submit" value="cancel" class="button secondary sm" autofocus>取消</button>
+    <button type="submit" value="delete" class="button danger sm">删除会话</button>
+  </form>
+</dialog>
+
 <div class="sr-only" id="announcer" role="status" aria-live="polite"></div>
 </body>
 </html>

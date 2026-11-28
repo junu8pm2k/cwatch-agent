@@ -3256,7 +3256,8 @@ input.research-input {
 .mcp-tool-list { margin: 8px 0 0; padding-left: 16px; }
 
 /* ==================== Pop Modals (Skill Detail & Connection Editors) ==================== */
-.modal-backdrop {
+.modal-backdrop,
+.delete-run-dialog::backdrop {
   position: fixed;
   inset: 0;
   background: var(--backdrop);
@@ -3284,6 +3285,20 @@ input.research-input {
 .modal-dialog-lg {
   width: min(760px, calc(100vw - 28px));
   max-height: min(86vh, 820px);
+}
+
+.delete-run-dialog {
+  max-width: 440px;
+  margin: 0;
+  padding: 0;
+}
+
+.delete-run-dialog:not([open]) {
+  display: none;
+}
+
+.delete-run-dialog .modal-foot {
+  justify-content: flex-end;
 }
 
 .modal-dialog:focus {

@@ -878,11 +878,26 @@ function newRun(seed?: { profile: string; mode: 'live' | 'replay'; permission: s
   announce('可以新建任务。');
 }
 
+const deleteRunDialog = $<HTMLDialogElement>('delete-run-dialog');
+let pendingDeleteRunId: string | undefined;
+
+function requestDeleteRun(runId: string): void {
+  if (pendingDeleteRunId !== undefined) return;
+  const run = state.runs.find(item => item.id === runId);
+  if (!run || isActiveRun(run) || state.deletingRunIds.has(runId)) return;
+
+  const consequences = run.reportReview?.savedAt ? '此会话和「我的调研」中的已保存报告将一并删除。' : '此会话的消息、草稿与标注将一并删除。';
+  $('delete-run-title').textContent = `删除会话「${sessionTitle(run)}」？`;
+  $('delete-run-warning').textContent = consequences + '此操作无法撤销。';
+  pendingDeleteRunId = runId;
+  deleteRunDialog.returnValue = '';
+  deleteRunDialog.showModal();
+}
+
 async function handleDeleteRun(runId: string): Promise<void> {
   const run = state.runs.find(item => item.id === runId);
   if (!run || isActiveRun(run) || state.deletingRunIds.has(runId)) return;
-  const consequences = run.reportReview?.savedAt ? '此会话和「我的调研」中的已保存报告将一并删除。' : '此会话的消息、草稿与标注将一并删除。';
-  if (!window.confirm(`删除会话「${sessionTitle(run)}」？\n${consequences} 此操作无法撤销。`)) return;
+
   state.deletingRunIds.add(runId);
   clearError();
   renderResearch();
@@ -1279,6 +1294,7 @@ $('theme-toggle').addEventListener('click', () => {
 // Return focus to the disclosure control on Escape.
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape') {
+    if (deleteRunDialog.open) return;
     if (isExportModalOpen()) {
       event.preventDefault();
       closeExportModal(true);
@@ -1447,6 +1463,12 @@ $('export-modal').addEventListener('click', event => {
 });
 $('export-modal-backdrop').addEventListener('click', () => closeExportModal(true));
 
+deleteRunDialog.addEventListener('close', () => {
+  const runId = pendingDeleteRunId;
+  pendingDeleteRunId = undefined;
+  if (runId !== undefined && deleteRunDialog.returnValue === 'delete') void handleDeleteRun(runId);
+});
+
 $('nav-sources').addEventListener('click', () => showView(state.view === 'connections' ? 'workbench' : 'connections'));
 $('mobile-sources').addEventListener('click', () => showView(state.view === 'connections' ? 'workbench' : 'connections'));
 $('nav-workbench').addEventListener('click', () => showView('workbench'));
@@ -1476,7 +1498,7 @@ bindSpecifiedSources();
 $('research-list').addEventListener('click', event => {
   const target = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-research-run], [data-delete-run]');
   if (target?.dataset.deleteRun) {
-    void handleDeleteRun(target.dataset.deleteRun);
+    requestDeleteRun(target.dataset.deleteRun);
     return;
   }
   const run = state.runs.find(item => item.id === target?.dataset.researchRun);
@@ -1635,7 +1657,7 @@ async function init(): Promise<void> {
 bindHistory(run => { clearError(); selectRun(run); $('run-title').focus(); }, projectId => {
   newRun(undefined, projectId);
   $('task-prompt').focus();
-}, updateRun, runId => { void handleDeleteRun(runId); });
+}, updateRun, requestDeleteRun);
 
 bindReportReview(renderReport, (id, review) => {
   const run = state.runs.find(item => item.id === id);
