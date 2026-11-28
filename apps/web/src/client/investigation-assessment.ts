@@ -5,7 +5,7 @@ import { $, escapeHtml, safeUrl } from './state.ts';
 type Policy = NonNullable<CompetitorTask['evidencePolicy']>;
 type Source = Policy['sources'][number];
 const kinds: Record<Source['kind'], string> = { official_site: '官方网站', documentation: '官方文档', changelog: '发布日志', official_forum: '官方论坛', other: '其他' };
-const outcomes: Record<string, string> = { candidate_coverage: '候选覆盖完成', no_new_candidates: '两种策略均无新增候选', budget: '达到工具预算', source_unavailable: '来源或工具不可用', pending: '待查', not_attempted: '未查', read: '已读，暂无核验依据', empty: '已读，结果为空', failed: '访问失败', evidence_found: '已取得核验证据' };
+const outcomes: Record<string, string> = { candidate_coverage: '候选覆盖完成', no_new_candidates: '多策略搜索无新增结果', search_saturated: '已尝试多种搜索策略', search_limit: '达到单问题搜索上限', budget: '达到工具预算', source_unavailable: '来源或工具不可用', pending: '待查', not_attempted: '未查', read: '已读，暂无核验依据', empty: '已读，结果为空', failed: '访问失败', evidence_found: '已取得核验证据' };
 const dimensions: Record<string, string> = { scope: '范围一致', source_identity: '来源与身份', citation: '引用可回查', evidence_support: '证据支撑', conflicts_and_gaps: '冲突与缺口', report_consistency: '报告表达一致' };
 const checks: Record<string, string> = { pass: '通过', not_applicable: '不适用', issue: '需修正' };
 const findingNames = { verified: '已核验', conflict: '证据冲突', insufficient: '证据不足' };

@@ -452,11 +452,10 @@ check('integration', 'workflow__extract_signal normalizes non-forum official_ann
       {
         kind: 'call_tools',
         calls: [
-          { sdkToolCallId: 'f1', name: 'web_fetch', args: { url: docsUrl } },
-          { sdkToolCallId: 'f2', name: 'web_fetch', args: { url: forumUrl } },
+          { sdkToolCallId: 'f1', name: 'web_fetch', args: { url: docsUrl, questionId: 'pricing' } },
+          { sdkToolCallId: 'f2', name: 'web_fetch', args: { url: forumUrl, questionId: 'pricing' } },
         ],
       },
-      { kind: 'call_tool', name: 'workflow__assess_search', args: { questionId: 'pricing', candidateUrls: [docsUrl, forumUrl] } },
       // Parallel batch of 4 failing workflow__extract_signal calls must count as 1 turn failure, NOT deactivate the tool.
       {
         kind: 'call_tools',
