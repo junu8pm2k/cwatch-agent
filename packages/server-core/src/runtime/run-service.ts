@@ -44,6 +44,8 @@ const definitions = [
   { id: 'agent', name: '通用 Agent', description: '输入任务，选择 Skill 和工具，由 Agent 执行', task: 'examples/task-agent.json', sources: ['examples/sources-web.json'] },
 ];
 const names: Record<string,string> = { official: '官方网站', browser: '浏览器读取', web: '联网搜索与读取' };
+const WEB_MAX_TOKENS = 200_000_000;
+const WEB_AGENT_DEFAULT_TOKENS = 750_000;
 const domainItem = z.string().trim().toLowerCase().regex(/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/);
 function defaultWebToolBudgets(maxTokens: number) {
   if (maxTokens >= 1_000_000) return { maxSteps: 120, maxToolCalls: 300 };
@@ -64,7 +66,7 @@ const startSchema = z.object({
   limits: z.object({
     timeoutMs: z.number().int().min(1000).max(1_200_000).optional(),
     toolTimeoutMs: z.number().int().min(1000).max(300_000).optional(),
-    maxTokens: z.number().int().min(100).max(3_000_000).optional(),
+    maxTokens: z.number().int().min(100).max(WEB_MAX_TOKENS).optional(),
     maxSteps: z.number().int().min(1).max(180).optional(),
     maxToolCalls: z.number().int().min(1).max(480).optional(),
     maxSameToolCalls: z.number().int().min(1).max(480).optional(),
@@ -289,7 +291,8 @@ export class RunService {
         clearTimeout(timeout); // Runtime owns active execution time; preparation must not time out an idle conversation.
         run.view.status='running';this.changed(run);
         const approvals = new ApprovalManager(async (request, approvalSignal) => await this.awaitApproval(run, request, approvalSignal) === true, 0);
-        const timeoutMs=input.limits.timeoutMs??0,maxTokens=input.limits.maxTokens??750_000;
+        const timeoutMs = input.limits.timeoutMs ?? 0;
+        const maxTokens = input.limits.maxTokens ?? (isInvestigationTask(task) ? WEB_MAX_TOKENS : WEB_AGENT_DEFAULT_TOKENS);
         const toolBudgets=defaultWebToolBudgets(maxTokens);
         const result=await (isInvestigationTask(task)?runInvestigation:runAgent)(task,model,registry,run.data,input.mode,{
           timeoutMs,toolTimeoutMs,maxTokens,
