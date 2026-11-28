@@ -16,7 +16,7 @@ import { startWebServer } from '../apps/web/src/server.ts';
 import { WorkbenchPage } from './web-ui-page.ts';
 import { browserExecutable } from './browser-fixture.ts';
 import { approvalFixture } from './run-service-fixture.ts';
-import { check, store, fixture } from './harness.ts';
+import { check, deferred, store, fixture } from './harness.ts';
 import { createWebToolDefinitions } from '@cwatch/shared/sources/web-tools';
 import type { RunSnapshot } from '@cwatch/core/types/runs';
 
@@ -523,6 +523,76 @@ check('integration','Web UI cancels a running investigation, releases capacity a
     assert.deepEqual(h.errors,[]);
   }
   finally{await h.close();}
+});
+
+check('integration', 'Web receives the Langfuse link while the first model call is still running', async () => {
+  const firstBatch = deferred<string>();
+  const acceptBatch = deferred<void>();
+  const finishModel = deferred<void>();
+  const collector = createServer(async (req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (req.url === '/api/public/projects') {
+      res.end(JSON.stringify({ data: [{ id: 'fixture-project' }] }));
+      return;
+    }
+    let body = '';
+    for await (const chunk of req.setEncoding('utf8')) body += chunk;
+    if (req.url === '/api/public/otel/v1/traces') {
+      firstBatch.resolve(body);
+      await acceptBatch.promise;
+    }
+    res.end('{}');
+  });
+  collector.listen(0, '127.0.0.1');
+  await once(collector, 'listening');
+  const address = collector.address();
+  assert.ok(address && typeof address !== 'string');
+  const origin = 'http://127.0.0.1:' + address.port;
+  const env = {
+    LANGFUSE_ENABLED: 'true', LANGFUSE_BASE_URL: origin, LANGFUSE_PROJECT_ID: '',
+    LANGFUSE_PUBLIC_KEY: 'pk-lf-web-fixture', LANGFUSE_SECRET_KEY: 'sk-lf-web-fixture', LANGFUSE_TIMEOUT_MS: '10000',
+  };
+  const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  let h: Awaited<ReturnType<typeof browserHarness>> | undefined;
+  try {
+    h = await browserHarness('langfuse-live', { modelFactory: () => ({ async decide(_input, signal) {
+      await abortable(finishModel.promise, signal);
+      return { kind: 'respond', text: 'Fixture completed' };
+    } }) });
+    const run = await h.service.start({
+      profile: 'agent', mode: 'live', permission: 'explore', limits: {},
+      task: { kind: 'agent', taskId: 'langfuse-live', instruction: 'Synthetic test task', allowedSources: [] },
+    });
+    await h.page.goto(h.app.origin);
+    await h.page.getByText('执行中 / 真实任务', { exact: true }).waitFor();
+    const payload = await abortable(firstBatch.promise, AbortSignal.timeout(8000));
+    assert.match(payload, /"name":"agent.start"/);
+    assert.doesNotMatch(payload, /"name":"agent.run"/);
+    assert.equal(await h.ui.langfuseLink().isVisible(), false);
+    acceptBatch.resolve();
+    const traceLink = h.page.getByRole('link', { name: 'Langfuse Trace（实时）', exact: true });
+    await traceLink.waitFor();
+    assert.equal(h.service.get(run.id).status, 'running');
+    const href = await traceLink.getAttribute('href');
+    assert.match(href ?? '', /\/project\/fixture-project\/traces\/[a-f0-9]{32}$/);
+    finishModel.resolve();
+    await h.page.getByText('已完成 / 真实任务', { exact: true }).waitFor();
+    assert.equal(await h.ui.langfuseLink().getAttribute('href'), href);
+    assert.deepEqual(h.errors, []);
+  } finally {
+    acceptBatch.resolve();
+    finishModel.resolve();
+    try { await h?.close(); }
+    finally {
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      collector.closeAllConnections();
+      await new Promise<void>((resolve, reject) => collector.close(error => error ? reject(error) : resolve()));
+    }
+  }
 });
 
 check('contract','Web UI remains usable on mobile, supports keyboard tabs and renders untrusted task text without HTML execution',async()=>{

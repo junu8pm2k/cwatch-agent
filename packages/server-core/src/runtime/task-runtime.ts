@@ -5,7 +5,7 @@ import { MemoryAttemptSchema, ProviderRejectionSchema } from '@cwatch/shared/age
 import { applyAgentPromptSnapshot, readAgentPromptSnapshot, type AgentPromptSnapshot } from '@cwatch/shared/agent/core/managed-prompts';
 import { FileStore } from '@cwatch/shared/sessions/storage';
 import { Trace, Redactor, type TraceEvent } from '@cwatch/shared/sessions/trace';
-import { LangfuseRunTracer, type LangfuseExportResult } from '@cwatch/shared/sessions/langfuse';
+import { LangfuseRunTracer, type LangfuseExportResult, type LangfuseLiveInfo } from '@cwatch/shared/sessions/langfuse';
 import { SessionTranscript } from '@cwatch/shared/sessions/transcript';
 import { ToolRegistry } from '@cwatch/shared/tools/registry';
 import { ToolExecutor } from '@cwatch/shared/tools/executor';
@@ -59,6 +59,7 @@ export interface AgentRuntimeOptions extends LimitOptions {
   /** Frozen before a run/batch; includes no Langfuse credentials or evaluation rubric. */
   agentPrompts?: AgentPromptSnapshot;
   onEvent?: (event:TraceEvent)=>void;
+  onLiveTraceReady?: (info: LangfuseLiveInfo) => void;
   onPostCompact?: (request: CompactRequest, signal: AbortSignal) => Promise<CompactAttachment[]>;
   sessionMemory?: false | Partial<SessionMemoryPolicy>;
   promptCache?: 'none' | 'short';
@@ -67,7 +68,7 @@ export interface AgentRuntimeOptions extends LimitOptions {
   workspaceRoot?: string;
   /** Host-controlled continuation. Waiting does not consume active execution time. */
   nextUserMessage?: (answer: RunResult, signal: AbortSignal) => Promise<string | null>;
-  /** Keyless CI OTLP span artifact output path (isomorphic with live Langfuse export). */
+  /** Keyless CI output path for the run's OTLP span artifact. */
   otelTraceFile?: string;
 }
 export interface RunResult { taskId: string; runId: string; permissionMode: Mode; status: 'complete' | 'partial' | 'failed' | 'cancelled'; report?: string; response?: string; error?: string; gaps: string[];
@@ -104,7 +105,9 @@ export async function runTask(rawTask: unknown, model: ModelPort, registry: Tool
   if (managedPrompts) options = { ...options, userSkills: managedPrompts.userSkills };
   if (options.nextUserMessage && isInvestigationTask(task)) throw new Error('conversation_requires_generic_agent');
   const redactor = new Redactor(options.secrets ?? Object.entries(process.env).filter(([key]) => /KEY|TOKEN|SECRET|PASSWORD/.test(key)).map(([, v]) => v ?? ''));
-  const otelTracer = new LangfuseRunTracer({ runId, taskId: task.taskId, mode, redactor, otelFilePath: options.otelTraceFile });
+  const otelTracer = new LangfuseRunTracer({
+    runId, taskId: task.taskId, mode, redactor, otelFilePath: options.otelTraceFile, onLiveTraceReady: options.onLiveTraceReady,
+  });
   const trace = new Trace(store, task.taskId, runId, redactor, event => {
     if (event.type === 'budget_exceeded') otelTracer.onBudgetExceeded(event.data);
     else otelTracer.onToolTraceEvent(event.type, event.data);
