@@ -358,14 +358,13 @@ function renderCompactStepNode(node: StepRenderNode): string {
     <li class="step-batch state-${node.state}" data-batch-id="${escapeHtml(node.batchId)}">
       <div class="step-batch-head">
         <span class="step-state state-${node.state}" aria-hidden="true">${icon}</span>
-        <span class="step-pill cat-batch">并行 ×${node.items.length}</span>
-        <span class="step-title">并行调用 ${node.items.length} 项工具${summary ? `<span class="step-batch-meta">（${escapeHtml(summary)}）</span>` : ''}</span>
+        <span class="step-title">调用 ${node.items.length} 项工具${summary ? `<span class="step-batch-meta">（${escapeHtml(summary)}）</span>` : ''}</span>
         <span class="step-right">
           ${node.durationMs !== undefined ? `<span class="step-dur">${escapeHtml(formatDurationMs(node.durationMs))}</span>` : ''}
           <time datetime="${escapeHtml(node.startedAt)}">${formatTime(node.startedAt)}</time>
         </span>
       </div>
-      <ul class="step-tree-list" aria-label="并行工具调用列表">
+      <ul class="step-tree-list" aria-label="工具调用列表">
         ${node.items.map(item => `<li class="step-tree-item state-${item.state}">${renderCompactStepContent(item)}</li>`).join('')}
       </ul>
     </li>`;

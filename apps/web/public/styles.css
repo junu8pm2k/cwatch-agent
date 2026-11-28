@@ -1936,11 +1936,6 @@ main#main {
   gap: 8px;
 }
 
-.step-pill.cat-batch {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
 .step-batch {
   border-radius: var(--radius-md);
   background: var(--surface);
