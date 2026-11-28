@@ -100,6 +100,8 @@ URL 可直接写入配置，默认 Bearer；端点必须 HTTPS，不嵌入账号
 
 MCP 缺少操作、方法不支持、5xx、连接失败、超时、401/403、429、解析、Schema、策略拒绝与取消都明确保留错误，不再调用任何自建联网后端。远程 searchMcp.requestTimeoutMs 可显式配置 HTTP 请求及 tools/call 超时，范围 1000–120000 毫秒，未配置仍为 30000；连接与工具发现最多 min(30000, requestTimeoutMs)。provider_tool_event 记录本次工具请求上限，不包含凭据。这不是整个工具的额外时长：父工具/运行预算与取消始终优先；例如 requestTimeoutMs=60000 配合父工具 45000 时，整个操作仍在父级 45 秒限额内。普通 CLI 可用 --tool-timeout 调整父限额。总体预算先耗尽时结束，不重试或切换服务保底。允许域名校验搜索候选与 fetch 输入/返回 URL，宿主无法插入远端内部抓取、DNS 或跳转的 Hook。
 
+远程 MCP 的 `web_fetch` 已发送后，若返回未知抓取错误、暂时不可用或请求超时，宿主在同一次工具调用内重新校验权限，并对同一个 URL 最多再试一次。两次尝试共用父级时限（工作台默认将单次请求上限设为父工具时限的一半，例如 120 秒父限额对应单次 60 秒，避免首次卡死耗尽全部预算），Trace 的 `provider_tool_event` 记录尝试次数、失败标签及脱敏后的上游错误码/状态摘要。第二次仍失败时，本次运行内会跳过该 URL，保留失败回执供后续采集和分析使用。明确的鉴权、限流、格式错误和宿主取消会直接结束当前调用。
+
 竞品验收的三个来源已显式配置 `"searchMcp": { "requestTimeoutMs": 60000 }`，继续从相同环境变量读取原服务地址与凭据，未改变许可域名。实际服务约 30 秒返回 page.markdown；旧 30 秒限额会提前中止。独立复验命令 `node --use-env-proxy --experimental-transform-types scripts/probe-competitor-fetch.ts --out artifacts/competitor-fetch-probe --tool-timeout 45000`，默认只抓三个配置的首个起始 URL，经原 ToolExecutor、权限与 Trace；--all-urls 显式逐一验证其余配置起点。探针只检查正文可用性，不调用规划模型或产出竞品事实报告。
 
 依据：[MCP Tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)、[MCP Transports](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)。

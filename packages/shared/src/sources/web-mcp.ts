@@ -152,13 +152,24 @@ export function selectMcpTool(tools: RemoteTool[], operation: string, args: Reco
 
 /** Remote search capability discovered from MCP, independent from the planner model. */
 export class RemoteSearchMcp {
+  private readonly activeFetches = new Set<string>();
+  private readonly exhaustedFetches = new Set<string>();
+
   constructor(readonly options: RemoteMcpOptions, private readonly checkUrl: (url: string) => unknown, private readonly fetcher: typeof fetch = fetch) {}
   async call(operation: string, args: Record<string, unknown>, signal: AbortSignal, context: ToolExecutionContext): Promise<RetrievalResult> {
     signal.throwIfAborted();
+    const urlToFetch = operation === 'web_fetch' ? new URL(String(args.url)) : undefined;
+    if (urlToFetch) urlToFetch.hash = '';
+    const fetchKey = urlToFetch?.href;
     const endpoint = mcpEndpoint(this.options.url), serverId = hash(endpoint.toString()).slice(0, 16);
     const requestTimeoutMs = z.number().int().min(1000).max(300_000).parse(this.options.requestTimeoutMs ?? 30_000);
     const controlTimeoutMs = Math.min(30_000, requestTimeoutMs);
     const metadata = { provider: 'mcp', serverId, protocol: 'mcp', operation };
+    if (fetchKey && this.exhaustedFetches.has(fetchKey)) {
+      context.event('provider_tool_event', { ...metadata, outcome: 'skipped', reason: 'search_mcp_fetch_retry_exhausted' });
+      throw new WebFailure('unknown', 'search_mcp_fetch_retry_exhausted');
+    }
+    if (fetchKey && this.activeFetches.has(fetchKey)) throw new WebFailure('unknown', 'search_mcp_fetch_in_progress');
     const headers = new Headers();
     if (this.options.token) headers.set(this.options.authHeader ?? 'Authorization', (this.options.authScheme === 'raw' ? '' : 'Bearer ') + this.options.token);
     let connectionMode = this.options.transport === 'sse' ? 'sse' : 'streamable-http';
@@ -192,6 +203,16 @@ export class RemoteSearchMcp {
       handshakeCompleted = true;
       return client;
     };
+    const classifyFailure = (error: unknown): WebFailure => {
+      if (error instanceof WebFailure) return error;
+      if (lastHttpFailure) return lastHttpFailure;
+      const code = (error as { code?: number } | undefined)?.code;
+      const mismatch = !handshakeCompleted ? { protocolMismatch: true } : undefined;
+      if (code === -32601 || code === 404 || code === 405) return new WebFailure('unsupported', 'search_mcp_method_not_supported', mismatch);
+      if (code === -32001) return new WebFailure('unavailable', 'search_mcp_request_timeout');
+      return new WebFailure('parse_failed', 'search_mcp_protocol_error', mismatch);
+    };
+    if (fetchKey) this.activeFetches.add(fetchKey);
     try {
       let client: Client;
       try { client = await connect(connectionMode as 'streamable-http' | 'sse'); }
@@ -212,27 +233,56 @@ export class RemoteSearchMcp {
       } while (cursor);
       if (new Set(tools.map(t => t.name)).size !== tools.length) throw new WebFailure('parse_failed', 'search_mcp_duplicate_tool_names');
       const selected = selectMcpTool(tools, operation, args, operation === 'web_search' ? this.options.tools?.search : this.options.tools?.fetch);
-      context.event('provider_tool_event', { ...metadata, transport: connectionMode, remoteTool: selected.name, input: selected.input, schemaHash: selected.schemaHash, requestTimeoutMs });
-      const result = await context.stage('mcp.remote.' + operation, () => client.callTool({ name: selected.name, arguments: selected.input }, undefined, { signal, timeout: requestTimeoutMs }));
-      signal.throwIfAborted();
-      context.event('provider_tool_event', { ...metadata, remoteTool: selected.name, isError: result.isError === true });
-      if (result.isError) {
-        const text = JSON.stringify(result.content);
-        throw new WebFailure(/unauthori[sz]ed|forbidden|invalid.*(?:key|token)|\b40[13]\b/i.test(text) ? 'auth_failed' : /rate.?limit|too many|\b429\b/i.test(text) ? 'rate_limited' : 'unknown', 'search_mcp_tool_error');
+      const execute = async (attempt: number): Promise<RetrievalResult> => {
+        lastHttpFailure = undefined;
+        const attemptMetadata = { ...metadata, remoteTool: selected.name, attempt };
+        context.event('provider_tool_event', { ...attemptMetadata, transport: connectionMode, input: selected.input, schemaHash: selected.schemaHash, requestTimeoutMs });
+        const result = await context.stage('mcp.remote.' + operation, () => client.callTool({ name: selected.name, arguments: selected.input }, undefined, { signal, timeout: requestTimeoutMs }));
+        signal.throwIfAborted();
+        context.event('provider_tool_event', { ...attemptMetadata, isError: result.isError === true });
+        if (result.isError) {
+          const text = JSON.stringify(result.content);
+          throw new WebFailure(/unauthori[sz]ed|forbidden|invalid.*(?:key|token)|\b40[13]\b/i.test(text) ? 'auth_failed' : /rate.?limit|too many|\b429\b/i.test(text) ? 'rate_limited' : 'unknown', 'search_mcp_tool_error');
+        }
+        const normalized = normalizeMcpResult(operation, args, result, this.checkUrl);
+        context.event('provider_tool_event', { ...attemptMetadata, returned: normalized.returned, filteredOutsideScope: normalized.filteredOutsideScope });
+        return normalized.result;
+      };
+      const safeDiagnostics = (failure: WebFailure) => {
+        if (!failure.diagnostics) return {};
+        const tokens = [this.options.token, this.options.fetchToken].filter((item): item is string => Boolean(item));
+        const redact = (value: string) => tokens.reduce((acc, token) => acc.split(token).join('[REDACTED]'), value);
+        const upstream = {
+          ...(failure.diagnostics.upstreamCode !== undefined ? { upstreamCode: failure.diagnostics.upstreamCode } : {}),
+          ...(failure.diagnostics.upstreamHttpStatus !== undefined ? { upstreamHttpStatus: failure.diagnostics.upstreamHttpStatus } : {}),
+          ...(failure.diagnostics.upstreamMessage !== undefined ? { upstreamMessage: redact(failure.diagnostics.upstreamMessage) } : {}),
+        };
+        return Object.keys(upstream).length ? { upstream } : {};
+      };
+      try { return await execute(1); }
+      catch (error) {
+        signal.throwIfAborted();
+        if (!fetchKey || error instanceof Error && error.message === 'backend_policy_block') throw error;
+        const failure = classifyFailure(error);
+        if (failure.code !== 'unknown' && failure.code !== 'unavailable') throw failure;
+        context.event('provider_tool_event', { ...metadata, remoteTool: selected.name, attempt: 1, outcome: 'retrying', reason: failure.message, ...safeDiagnostics(failure) });
+        try { return await execute(2); }
+        catch (retryError) {
+          signal.throwIfAborted();
+          if (retryError instanceof Error && retryError.message === 'backend_policy_block') throw retryError;
+          const finalFailure = classifyFailure(retryError);
+          this.exhaustedFetches.add(fetchKey);
+          context.event('provider_tool_event', { ...metadata, remoteTool: selected.name, attempt: 2, outcome: 'exhausted', reason: finalFailure.message, ...safeDiagnostics(finalFailure) });
+          throw new WebFailure(finalFailure.code, finalFailure.message + ':search_mcp_fetch_retry_exhausted', { diagnostics: finalFailure.diagnostics });
+        }
       }
-      const normalized = normalizeMcpResult(operation, args, result, this.checkUrl);
-      context.event('provider_tool_event', { ...metadata, returned: normalized.returned, filteredOutsideScope: normalized.filteredOutsideScope });
-      return normalized.result;
     } catch (error) {
       signal.throwIfAborted();
       if (error instanceof Error && error.message === 'backend_policy_block') throw error;
-      if (error instanceof WebFailure) throw error;
-      if (lastHttpFailure) throw lastHttpFailure;
-      const code = (error as { code?: number }).code;
-      const mismatch = !handshakeCompleted ? { protocolMismatch: true } : undefined;
-      if (code === -32601 || code === 404 || code === 405) throw new WebFailure('unsupported', 'search_mcp_method_not_supported', mismatch);
-      if (code === -32001) throw new WebFailure('unavailable', 'search_mcp_request_timeout');
-      throw new WebFailure('parse_failed', 'search_mcp_protocol_error', mismatch);
-    } finally { await activeClient?.close().catch(() => {}); }
+      throw classifyFailure(error);
+    } finally {
+      await activeClient?.close().catch(() => {});
+      if (fetchKey) this.activeFetches.delete(fetchKey);
+    }
   }
 }

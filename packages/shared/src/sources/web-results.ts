@@ -1,14 +1,46 @@
 import { now, RetrievalSchema, type RetrievalResult } from "@cwatch/core/types";
-import { WebFailure } from './web-errors.ts';
+import { WebFailure, type WebFailureDiagnostics } from './web-errors.ts';
 
 type Block = { type: string; text?: string; uri?: string; name?: string; resource?: { uri?: string; text?: string } };
 export interface WebResultPayload { data?: unknown; text?: string; blocks?: Block[]; raw: string }
 const string = (...values: unknown[]): string | undefined => values.find(v => typeof v === 'string' && v.trim()) as string | undefined;
 const fail = (reason: string): never => { throw new WebFailure('parse_failed', 'web_result_' + reason); };
 const emptyText = (text: string): boolean => /^(?:no (?:search )?results?(?: found)?|no matches(?: found)?|nothing found|未找到(?:相关)?结果)[.!。\s]*$/i.test(text.trim());
+function safeUpstreamCode(value: unknown): string | number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && /^[A-Za-z0-9_.-]{1,32}$/.test(value.trim())) return value.trim();
+  return undefined;
+}
+function safeHttpStatus(value: unknown): number | undefined {
+  const num = typeof value === 'number' ? value : typeof value === 'string' && /^\d{3}$/.test(value.trim()) ? Number(value.trim()) : undefined;
+  return num !== undefined && Number.isInteger(num) && num >= 100 && num <= 599 ? num : undefined;
+}
+function safeUpstreamMessage(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const cleaned = value
+    .replace(/https?:\/\/[^\s"'<>]+/gi, '[URL]')
+    .replace(/(?:bearer\s+|api[_-]?key[=:\s]+|token[=:\s]+|secret[=:\s]+)\S+/gi, '[REDACTED]')
+    .replace(/[\u0000-\u001f]+/g, ' ')
+    .trim();
+  return cleaned ? cleaned.slice(0, 120) : undefined;
+}
+function extractUpstreamDiagnostics(value: Record<string, any>): WebFailureDiagnostics | undefined {
+  const nestedError = value.error && typeof value.error === 'object' && !Array.isArray(value.error) ? value.error : undefined;
+  const upstreamCode = safeUpstreamCode(value.code) ?? safeUpstreamCode(value.error_code) ?? safeUpstreamCode(nestedError?.code);
+  const upstreamHttpStatus = safeHttpStatus(value.http_status) ?? safeHttpStatus(value.httpStatus) ?? safeHttpStatus(value.status_code) ?? safeHttpStatus(nestedError?.http_status) ?? safeHttpStatus(nestedError?.status_code);
+  const upstreamMessage = safeUpstreamMessage(value.message) ?? safeUpstreamMessage(value.msg) ?? safeUpstreamMessage(typeof value.error === 'string' ? value.error : nestedError?.message) ?? safeUpstreamMessage(value.detail) ?? safeUpstreamMessage(nestedError?.detail);
+  const diagnostics: WebFailureDiagnostics = {
+    ...(upstreamCode !== undefined ? { upstreamCode } : {}),
+    ...(upstreamHttpStatus !== undefined ? { upstreamHttpStatus } : {}),
+    ...(upstreamMessage !== undefined ? { upstreamMessage } : {}),
+  };
+  return Object.keys(diagnostics).length ? diagnostics : undefined;
+}
 function unwrap(value: any): any {
   for (let i = 0; i < 3 && value && typeof value === 'object' && !Array.isArray(value); i++) {
-    if (value.error || value.error_code || value.success === false) throw new WebFailure('unknown', 'web_result_error');
+    if (value.error || value.error_code || value.success === false) {
+      throw new WebFailure('unknown', 'web_result_error', { diagnostics: extractUpstreamDiagnostics(value) });
+    }
     if (
       value.results !== undefined || value.hits !== undefined || value.items !== undefined ||
       value.searchResults !== undefined || value.web?.results !== undefined ||
@@ -62,7 +94,7 @@ export function normalizeWebResult(name: string, args: Record<string, unknown>, 
   if (page && typeof page === 'object' && Object.hasOwn(page, 'page')) {
     // Structured fetch envelopes (including StepSearch) carry the authorized page here.
     // A failed envelope must not expose an attached stale page as a successful fetch.
-    if (page.code !== undefined && page.code !== 0) throw new WebFailure('unknown', 'web_result_error');
+    if (page.code !== undefined && page.code !== 0) throw new WebFailure('unknown', 'web_result_error', { diagnostics: extractUpstreamDiagnostics(page) });
     page = page.page;
   }
   if (Array.isArray(page)) { if (page.length !== 1) fail('fetch_requires_one_page'); page = page[0]; }

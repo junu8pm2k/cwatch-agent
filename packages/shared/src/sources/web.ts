@@ -87,6 +87,7 @@ function canAutoFallbackToRest(remote: RemoteMcpOptions): boolean {
 export class PreferredWebSource implements SourceClient {
   private readonly fetcher: typeof fetch;
   private detectedRemoteProtocol?: 'mcp' | 'rest';
+  private remoteMcp?: RemoteSearchMcp;
   constructor(readonly options: WebOptions, dependencies: WebDependencies = {}) { this.fetcher = dependencies.fetcher ?? fetch; }
   private checkUrl = (url: string) => allowedScopedUrl(url, this.options.allowedDomains, this.options.restrictToUrls ? this.options.urls : []);
   async listTools(): Promise<ToolDefinition[]> {
@@ -158,7 +159,8 @@ export class PreferredWebSource implements SourceClient {
         backend = 'mcp.remote';
         context.event('web_route', { route: 'mcp', operation: name, reason: 'host_configured_search_tool' });
         try {
-          const result = await new RemoteSearchMcp(remote, checkUrl, this.fetcher).call(name, args, signal, context);
+          this.remoteMcp ??= new RemoteSearchMcp(remote, checkUrl, this.fetcher);
+          const result = await this.remoteMcp.call(name, args, signal, context);
           this.detectedRemoteProtocol = 'mcp';
           return result;
         } catch (error) {

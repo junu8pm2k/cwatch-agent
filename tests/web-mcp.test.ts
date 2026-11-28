@@ -53,7 +53,7 @@ check('contract', 'Nested fetch envelopes cannot conceal failed status, multiple
   assert.throws(() => normalizeMcpResult('web_fetch', pageArgs, { structuredContent: { code: 1, message: 'fetch failed', page: { url: pageArgs.url, markdown: 'stale body' } } }, guard), /web_result_error/);
 });
 
-check('integration', 'MCP request timeout returns one explicit failure without switching endpoint, transport or backend', async () => {
+check('integration', 'MCP fetch retries a request timeout once within the parent budget', async () => {
   let calls = 0;
   const protocol = mcpProtocol({ url: endpoint });
   const h = await harness({ ...options, searchMcp: { ...remoteOptions, requestTimeoutMs: 1000 } }, { fetcher: async (url, init) => {
@@ -64,9 +64,51 @@ check('integration', 'MCP request timeout returns one explicit failure without s
     return protocol(url, init);
   } }, 3000);
   const result = await h.executor.execute('web_fetch', pageArgs, live) as RetrievalResult;
-  assert.equal(result.status, 'unknown'); assert.match(result.error!, /search_mcp_(?:request|transport)_timeout/); assert.equal(calls, 1);
+  assert.equal(result.status, 'unknown'); assert.match(result.error!, /search_mcp_(?:request|transport)_timeout/); assert.equal(calls, 2);
   assert.equal(result.pages, undefined); const events = h.finish(); assert.deepEqual(validateTrace(events), []);
   assert.ok(events.filter(event => event.type === 'backend_started').every(event => String(event.data.backend).startsWith('mcp.remote.')));
+});
+
+for (const recovers of [true, false]) check('integration', recovers
+  ? 'MCP fetch retries one failed page envelope and returns the second response'
+  : 'MCP fetch skips an exhausted URL and can still read another page', async () => {
+  const requests: string[] = [];
+  const success = mcpProtocol({ url: endpoint });
+  const failure = mcpProtocol({ url: endpoint, data: { code: 1, http_status: 502, message: 'fetch failed for https://secret.example token=mcp-fixture-key', page: { url: pageArgs.url, markdown: 'stale body' } } });
+  const h = await harness(options, { fetcher: async (url, init) => {
+    if (init?.method !== 'POST') return success(url, init);
+    const message = JSON.parse(String(init.body));
+    if (message.method !== 'tools/call') return success(url, init);
+    assert.equal(message.params.name, 'web_fetch');
+    const requestedUrl = message.params.arguments.url;
+    requests.push(requestedUrl);
+    return requestedUrl === pageArgs.url && (!recovers || requests.length === 1) ? failure(url, init) : success(url, init);
+  } });
+
+  const result = await h.executor.execute('web_fetch', pageArgs, live) as RetrievalResult;
+  assert.deepEqual(requests, [pageArgs.url, pageArgs.url]);
+  if (recovers) {
+    assert.equal(result.status, 'success_with_data');
+    assert.equal(result.pages?.[0].text, 'Node.js release details');
+  } else {
+    assert.equal(result.status, 'unknown');
+    assert.match(result.error!, /web_result_error.*search_mcp_fetch_retry_exhausted/);
+    assert.equal(result.pages, undefined);
+    const skipped = await h.executor.execute('web_fetch', { url: pageArgs.url + '#heading' }, live) as RetrievalResult;
+    assert.match(skipped.error!, /search_mcp_fetch_retry_exhausted/);
+    assert.deepEqual(requests, [pageArgs.url, pageArgs.url]);
+    const nextUrl = 'https://nodejs.org/another-article';
+    const next = await h.executor.execute('web_fetch', { url: nextUrl }, live) as RetrievalResult;
+    assert.equal(next.pages?.[0].url, nextUrl);
+    assert.deepEqual(requests, [pageArgs.url, pageArgs.url, nextUrl]);
+  }
+  const events = h.finish();
+  assert.deepEqual(validateTrace(events, ['mcp-fixture-key']), []);
+  assert.deepEqual(events.filter(e => e.type === 'provider_tool_event' && e.data.outcome).map(e => e.data.outcome),
+    recovers ? ['retrying'] : ['retrying', 'exhausted', 'skipped']);
+  const retryEvent = events.find(e => e.type === 'provider_tool_event' && e.data.outcome === 'retrying');
+  assert.deepEqual(retryEvent?.data.upstream, { upstreamCode: 1, upstreamHttpStatus: 502, upstreamMessage: 'fetch failed for [URL] [REDACTED]' });
+  assert.equal(events.filter(e => e.type === 'backend_policy' && e.data.backend === 'mcp.remote.web_fetch').length, requests.length);
 });
 
 check('contract', 'Parent cancellation interrupts a configured longer MCP request without retry or page success', async () => {

@@ -281,7 +281,8 @@ export class RunService {
     this.runs.set(runId,run);this.activity(run,'system',input.mode==='replay'?'离线演示已启动，所有业务数据均为合成快照。':isInvestigationTask(task)?'调查已启动，正在准备来源。':'任务已启动。');
     run.job=(async()=>{
       const toolTimeoutMs = input.limits.toolTimeoutMs ?? 120_000;
-      const registry=new ToolRegistry(),builder=new SourceServerBuilder(this.root,undefined,searchOverride,toolTimeoutMs);
+      const webRequestTimeoutMs = Math.min(toolTimeoutMs, Math.max(1000, Math.floor(toolTimeoutMs / 2)));
+      const registry=new ToolRegistry(),builder=new SourceServerBuilder(this.root,undefined,searchOverride,webRequestTimeoutMs);
       const timeout=setTimeout(()=>run.controller.abort(new DOMException('run preparation timeout','TimeoutError')),input.limits.timeoutMs??180000);
       try {
         const signal=run.controller.signal,initialGaps=await builder.register(configs,input.mode,registry,AbortSignal.any([signal,AbortSignal.timeout(25000)]));
