@@ -940,7 +940,7 @@ export class LangfuseRunTracer {
       return;
     }
 
-    if (customType.startsWith('cwatch.summary_') || customType === 'cwatch.compact_commit') {
+    if (customType.startsWith('cwatch.summary_') || customType === 'cwatch.compact_commit' || customType === 'cwatch.compact_deferred') {
       this.handleSummaryCustom(customType, data);
     }
   }
@@ -1200,6 +1200,18 @@ export class LangfuseRunTracer {
       if (action === 'stop' && this.currentCompactSpan) {
         this.updateObs(this.currentCompactSpan, 'span', { level: 'ERROR', statusMessage: `Compaction failed (${reason})` });
         this.currentCompactSpan.setStatus({ code: SpanStatusCode.ERROR, message: reason });
+        this.currentCompactSpan.end();
+        this.currentCompactSpan = undefined;
+      }
+      return;
+    }
+
+    if (customType === 'cwatch.compact_deferred') {
+      const reason = str(data.reason) ?? 'unknown';
+      this.finishGen(this.activeSummaryGen, { outcome: 'degraded', level: 'WARNING', statusMessage: `Compaction deferred (${reason})` });
+      this.activeSummaryGen = undefined;
+      if (this.currentCompactSpan) {
+        this.updateObs(this.currentCompactSpan, 'span', { level: 'WARNING', output: { outcome: 'deferred', reason } });
         this.currentCompactSpan.end();
         this.currentCompactSpan = undefined;
       }

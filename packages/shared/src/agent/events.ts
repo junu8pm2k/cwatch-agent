@@ -11,7 +11,7 @@ export const ProviderRejectionSchema = z.object({
   reason: z.enum(['context_length_exceeded', 'output_token_limit']),
 }).strict();
 export type ProviderRejectionReason = z.infer<typeof ProviderRejectionSchema>['reason'];
-const memoryReason = z.enum(['output_limit', 'invalid_working_state', 'unexpected_tool_call', 'unsuccessful_response', 'delta_too_large']);
+const memoryReason = z.enum(['output_limit', 'invalid_working_state', 'unexpected_tool_call', 'unsuccessful_response', 'delta_too_large', 'maintenance_timeout', 'maintenance_budget']);
 export const MemoryAttemptSchema = z.discriminatedUnion('phase', [
   z.object({ phase: z.literal('request'), attempt: count.min(1), maxAttempts: count.min(1), maxOutputTokens: count.min(1), checkpointRevision: count }).strict(),
   z.object({ phase: z.literal('wire'), attempt: count.min(1), wireMaxOutputTokens: count.min(1) }).strict(),

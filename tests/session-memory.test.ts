@@ -174,6 +174,10 @@ check('contract', 'Memory recovery honors cancellation, fresh budget and usage f
 check('contract', 'Memory low reasoning and JSON wire parameters are scoped to verified Step 5 endpoints', async () => {
   const signal = new AbortController().signal;
   const { model, runtime } = await createPiRuntime('memory-step5', 'step-5-preview', { apiKey: 'fixture-key', baseUrl: 'https://api.stepfun.com/v1' }, signal);
+  const stable = await createPiRuntime('memory-step5-stable', 'step-5', { apiKey: 'fixture-key', baseUrl: 'https://api.stepfun.com/v1' }, signal);
+  assert.equal(stable.model.maxTokens, 64_000);
+  assert.equal(memoryRequestContract(stable.model).reasoning, 'low');
+  assert.deepEqual(memoryRequestContract({ ...stable.model, baseUrl: 'https://other.example/v1' }), {});
   for (const baseUrl of ['https://api.stepfun.ai/v1', 'https://api.stepfun.com/v1']) {
     assert.equal(memoryRequestContract({ ...model, baseUrl }).reasoning, 'low');
   }
@@ -197,7 +201,8 @@ check('contract', 'Session memory batches complete rounds without dropping backl
   const h = await harness({ maxInputChars: 3000 });
   for (let i = 1; i <= 4; i++) h.turn(i, 700);
   await h.advance(100); assert.equal(h.memory.load()!.pendingMessages, true);
-  while (h.memory.load()!.pendingMessages) await h.advance(100);
+  for (let i = 0; i < 4 && h.memory.load()!.pendingMessages; i++) await h.advance(100);
+  assert.equal(h.memory.load()!.pendingMessages, false);
   assert.equal(h.requests.length, 4);
   const ids = h.requests.flatMap(request => request.input.newMessages.map((entry: any) => entry.entryId));
   assert.equal(new Set(ids).size, 9); assert.equal(ids.length, 9);
@@ -209,6 +214,52 @@ check('contract', 'Session memory batches complete rounds without dropping backl
   const degraded = other.manager.getEntries().find(entry => entry.type === 'custom' && entry.customType === 'cwatch.memory_degraded') as any;
   assert.equal(degraded?.data.reason, 'delta_too_large');
   assert.equal(degraded?.data.consecutiveFailures, 1);
+});
+
+check('contract', 'Structured memory patches retain unresolved items and resolve originals only inside the checkpoint scope', async () => {
+  const h = await harness({ maxRounds: 1 });
+  const resultId = h.turn(1);
+  h.setResponse({ content: [{ type: 'text', text: JSON.stringify({
+    goal: 'Verify published prices',
+    slots: [{ id: 'monthly', label: 'Monthly price', value: '20 USD', status: 'confirmed', sourceEntryId: resultId }],
+    openItems: [{ id: 'date', question: 'When was it published?', status: 'open' }],
+  }) }], usage, stopReason: 'stop' });
+  await h.advance(100);
+  const first = h.memory.load()!;
+  assert.equal(first.version, 2);
+  assert.deepEqual(first.scope, h.transcript.scope);
+  assert.equal(first.state?.slots[0].sourceEntryId, resultId);
+  assert.equal(h.transcript.readToolResult({ entryId: resultId, toolCallId: 'call-1' }).content, 'result-1');
+  for (const patch of [{ userId: 'other-user' }, { projectId: 'other-project' }, { sessionId: 'other-session' }]) {
+    assert.throws(() => h.memory.load({ ...h.transcript.scope, ...patch }), /scope_mismatch/);
+    assert.throws(() => h.transcript.assertScope({ ...h.transcript.scope, ...patch }), /scope_mismatch/);
+  }
+
+  h.turn(2);
+  h.setResponse({ content: [{ type: 'text', text: '{"constraints":[{"id":"official","text":"Use official sources","status":"active"}]}' }], usage, stopReason: 'stop' });
+  await h.advance(200);
+  const second = h.memory.load()!;
+  assert.equal(second.revision, 2);
+  assert.equal(second.state?.constraints[0].id, 'official');
+  assert.deepEqual(second.state?.slots, first.state?.slots);
+  assert.deepEqual(second.state?.openItems, first.state?.openItems);
+  assert.equal(h.updater.contextState()?.state.openItems[0].question, 'When was it published?');
+
+  h.turn(3);
+  h.setResponse({ content: [{ type: 'text', text: '{"slots":[{"id":"monthly","label":"Monthly price","value":"30 USD","status":"confirmed","sourceEntryId":"foreign-entry"}]}' }], usage, stopReason: 'stop' });
+  await h.advance(300);
+  assert.deepEqual(h.memory.load(), second);
+});
+
+check('contract', 'Memory skips a maintenance request when the host has reserved the remaining output budget', async () => {
+  const h = await harness();
+  h.turn(1);
+  h.hooks.beforeRequest = () => ({ maxOutputTokens: 0, maxTotalTokens: 0 });
+  await h.advance(100);
+  assert.equal(h.requests.length, 0);
+  assert.equal(h.memory.load(), null);
+  assert.ok(h.manager.getEntries().some(entry => entry.type === 'custom' && entry.customType === 'cwatch.memory_degraded'
+    && (entry.data as { reason: string }).reason === 'maintenance_budget'));
 });
 
 check('contract', 'Degradable model memory failures preserve the previous durable cursor while unmetered or cancelled updates still abort', async () => {

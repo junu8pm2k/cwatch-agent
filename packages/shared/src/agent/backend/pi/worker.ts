@@ -1,4 +1,4 @@
-import { id, hash, type AgentSessionHooks, type ModelInput, type ToolAdmission } from "@cwatch/core/types";
+import { id, hash, type AgentSessionHooks, type ModelInput, type ModelRequestAllowance, type ToolAdmission } from "@cwatch/core/types";
 import { PostCompactResultSchema } from '@cwatch/core/types/compaction';
 import { SessionMemoryStateSchema } from '@cwatch/core/types/session-memory';
 import { type ModelConfig } from "../../../config/models.ts";
@@ -47,7 +47,7 @@ async function run(config: ModelConfig, input: ModelInput, toolAdmission: boolea
       onObservation: async (name, result, sdkToolCallId) => { await hook('observation', { name, result, ...(sdkToolCallId ? { sdkToolCallId } : {}) }); },
       onUsage: async (usage, purpose) => { await hook('usage', { usage, purpose }); },
       onTranscript: async entries => { await hook('transcript', { entries }); },
-      beforeRequest: async purpose => await hook('before_request', { purpose }) as { maxOutputTokens: number },
+      beforeRequest: async purpose => await hook('before_request', { purpose }) as ModelRequestAllowance,
       afterCompact: async request => PostCompactResultSchema.parse(await hook('post_compact', { request }) ?? { attachments: [], hookResults: [] }),
       sessionMemory: async request => { const value = await hook('session_memory', { request }); return value ? SessionMemoryStateSchema.parse(value) : null; },
       ...(input.conversation ? { nextUserMessage: async () => {

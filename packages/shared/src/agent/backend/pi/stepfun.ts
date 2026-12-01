@@ -13,7 +13,7 @@ export const STEP5_SUMMARY_RETRY_TOKENS = 8192;
 
 /** Apply StepFun parameters only on endpoints that document them. */
 export function isStep5Endpoint(modelId: string, baseUrl?: string): boolean {
-  if (modelId !== 'step-5-preview' || !baseUrl) return false;
+  if (!['step-5', 'step-5-preview'].includes(modelId) || !baseUrl) return false;
   const endpoint = new URL(baseUrl);
   return endpoint.protocol === 'https:' && ['api.stepfun.com', 'api.stepfun.ai'].includes(endpoint.hostname) && !endpoint.port;
 }

@@ -1,9 +1,11 @@
 import { z } from 'zod';
 import { resolve } from 'node:path';
+import { userInfo } from 'node:os';
 import { FileStore } from './storage.ts';
 import { Redactor } from './trace.ts';
 import { hash } from '@cwatch/core/types';
 import { TranscriptReferenceSchema } from '@cwatch/core/types/compaction';
+import { SessionMemoryScopeSchema, type SessionMemoryScope } from '@cwatch/core/types/session-memory';
 
 const header = z.object({ type: z.literal('session'), id: z.string(), version: z.number(), timestamp: z.string(), cwd: z.string() }).passthrough();
 const entry = z.object({ type: z.string(), id: z.string().min(1), parentId: z.string().nullable(), timestamp: z.string() }).passthrough();
@@ -17,15 +19,27 @@ export const ReadTranscriptSchema = z.object({
 /** Native Pi JSONL, written and redacted by the host; never rewritten during compaction. */
 export class SessionTranscript {
   readonly key: string;
+  readonly scope: Readonly<SessionMemoryScope>;
   private ids = new Set<string>();
   private initialized = false;
   private leaf: string | null = null;
   private results = new Map<string, { toolCallId: string; toolName: string; contentHash: string }>();
-  private records = new Map<string, { line: number; hash: string }>();
+  private records = new Map<string, { line: number; hash: string; message: boolean }>();
   private headerHash?: string;
-  constructor(private store: FileStore, readonly sessionId: string, private redactor: Redactor) {
+  constructor(private store: FileStore, readonly sessionId: string, private redactor: Redactor, owner?: { userId?: string; projectId: string | null }) {
+    let userId = owner?.userId;
+    if (!userId) {
+      const { username, homedir, uid } = userInfo();
+      userId = 'local-' + hash([username, homedir, uid]);
+    }
+    this.scope = Object.freeze(SessionMemoryScopeSchema.parse({ userId, projectId: owner?.projectId ?? null, sessionId }));
     this.key = 'sessions/' + sessionId + '.jsonl';
     if (store.lines(this.key).length) throw new Error('transcript_already_exists');
+  }
+  assertScope(scope: Readonly<SessionMemoryScope>): void {
+    if (scope.userId !== this.scope.userId || scope.projectId !== this.scope.projectId || scope.sessionId !== this.scope.sessionId) {
+      throw new Error('session_memory_scope_mismatch');
+    }
   }
   append(entries: Record<string, unknown>[]): void {
     for (const raw of entries) {
@@ -40,10 +54,15 @@ export class SessionTranscript {
         if (parsed.type === 'session' || this.ids.has(parsed.id) || parsed.parentId !== this.leaf) throw new Error('transcript_invalid_chain');
         const message = parsed.type === 'message' && (parsed.message as { role?: string } | undefined)?.role === 'toolResult' ? resultMessage.parse(parsed.message) : undefined;
         this.store.append(this.key, parsed); this.ids.add(parsed.id); this.leaf = parsed.id;
-        this.records.set(parsed.id, { line: this.records.size + 1, hash: hash(parsed) });
+        this.records.set(parsed.id, { line: this.records.size + 1, hash: hash(parsed), message: parsed.type === 'message' });
         if (message) this.results.set(parsed.id, { toolCallId: message.toolCallId, toolName: message.toolName, contentHash: hash(message.content) });
       }
     }
+  }
+  assertMessageReference(entryId: string, throughEntryId: string): void {
+    const reference = this.records.get(entryId);
+    const boundary = this.records.get(throughEntryId);
+    if (!reference?.message || !boundary || reference.line > boundary.line) throw new Error('session_memory_reference_outside_checkpoint');
   }
   reference() {
     if (!this.leaf || !this.headerHash) throw new Error('transcript_not_initialized');
