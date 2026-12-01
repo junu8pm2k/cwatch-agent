@@ -36,7 +36,7 @@ LANGFUSE_TIMEOUT_MS=5000
 
 - `model`、`modelParameters`（计划 `maxTokens`、实际发包 `wireMaxTokens`、`reasoningEffort`、`responseFormat`、`cacheRetention`）与 `usageDetails`（`input`、`output`、`cache_read_input_tokens`、`cache_creation_input_tokens`、`total`）。
 - 诊断 metadata：`purpose`、`stopReason`、`thinkingChars`、`textChars`、`thinkingToTextRatio`、`wireMaxTokens`、`outputUtilization`、`validationErrors`、`outcome`（`succeeded`/`retried`/`degraded`/`blocked`/`failed`）。
-- 内容捕获：默认在经过宿主 `Redactor` 与环境密钥脱敏后上报完整 prompt 与输出正文（包括记忆与摘要的 prompt/响应）。
+- 内容捕获：默认在经过宿主 `Redactor` 与环境密钥脱敏后上报完整 prompt 与输出正文（包括记忆与摘要的 prompt/响应）。`model.turn` 的用户任务上下文在 Formatted 中按小标题和缩进 JSON 展示，模型请求仍使用原始格式。
 
 ### 自动 Tags 与运行级 Scores
 
