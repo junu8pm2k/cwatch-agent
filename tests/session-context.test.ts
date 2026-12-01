@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { SessionManager, type ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { PiContextManager, getMessagesAfterCompactBoundary } from '@cwatch/shared/agent/backend/pi/context';
 import { SessionTranscript } from '@cwatch/shared/sessions/transcript';
+import { SessionMemoryStore } from '@cwatch/shared/sessions/memory';
+import { SessionMemoryPolicySchema } from '@cwatch/core/types/session-memory';
 import { Redactor } from '@cwatch/shared/sessions/trace';
 import { createPiRuntime } from '@cwatch/shared/agent/backend/pi/model-runtime';
 import { type AgentSessionHooks, id } from '@cwatch/core/types';
@@ -240,13 +242,61 @@ check('contract', 'Unmetered or oversized summary responses cannot create a comp
 
 check('contract', 'Empty, truncated or failed summaries preserve old active history and never commit a boundary', async () => {
   for (const response of [{ stopReason: 'stop', content: [] }, { stopReason: 'length', content: [{ type: 'text', text: 'cut' }] }, { stopReason: 'error', content: [] }]) {
-    const h = await harness(); for (let i = 1; i <= 3; i++) toolTurn(h.manager, i);
+    const h = await harness(undefined, 18_000); for (let i = 1; i <= 3; i++) toolTurn(h.manager, i);
     const runtime = { completeSimple: async () => ({ ...response, usage }) } as unknown as ModelRuntime;
     await assert.rejects(h.context.prepare(h.view(), runtime, h.model, 4096, new AbortController().signal), /context_compaction_failed/);
     assert.equal(h.manager.getEntries().filter(entry => entry.type === 'compaction').length, 0);
     assert.match(JSON.stringify(h.view()), /raw-marker-1/);
     assert.match(JSON.stringify(h.data.lines(h.transcript.key)), /raw-marker-1/);
   }
+});
+
+check('contract', 'Soft compaction truncation preserves the new user message, enables archive lookup and defers repeated summary calls', async () => {
+  const h = await harness();
+  for (let i = 1; i <= 3; i++) toolTurn(h.manager, i);
+  h.manager.appendMessage({ role: 'user', content: 'Use the original monthly price.', timestamp: Date.now() });
+  let calls = 0;
+  const runtime = { completeSimple: async () => {
+    calls++;
+    return { content: [{ type: 'thinking', thinking: 'truncated' }], usage, stopReason: 'length' };
+  } } as unknown as ModelRuntime;
+  const signal = new AbortController().signal;
+  assert.equal(h.context.pressure(h.view(), h.model, 4096).compact, true);
+  const active = await h.context.prepare(h.view(), runtime, h.model, 4096, signal);
+  assert.equal(calls, 2);
+  assert.match(JSON.stringify(active), /Use the original monthly price/);
+  assert.ok(h.manager.getEntries().some(entry => entry.type === 'custom' && entry.customType === 'cwatch.compact_deferred'));
+  await h.context.prepare(h.view(), runtime, h.model, 4096, signal);
+  assert.equal(calls, 2);
+  assert.ok(!h.manager.getEntries().some(entry => entry.type === 'compaction'));
+});
+
+check('integration', 'Summary retry sends structured checkpoint and uncovered history while archives remain readable', async () => {
+  const h = await harness();
+  const policy = SessionMemoryPolicySchema.parse({ initializeTokens: 1, maxRounds: 1 });
+  const memory = new SessionMemoryStore(h.data, h.transcript, 'scope-test', policy, new Redactor());
+  const context = new PiContextManager(h.manager, {
+    ...h.hooks, sessionMemory: request => memory.handle(request),
+    afterCompact: () => ({ attachments: [], hookResults: [], transcript: h.transcript.reference() }),
+  }, 21_000, 32_000, { canRead: false, canReadTranscript: true, microcompactTools: [] }, policy);
+  for (let i = 1; i <= 3; i++) toolTurn(h.manager, i);
+  const captured: string[] = [];
+  const runtime = { completeSimple: async (model: Parameters<ModelRuntime['completeSimple']>[0], input: Parameters<ModelRuntime['completeSimple']>[1], options: Parameters<ModelRuntime['completeSimple']>[2]) => {
+    if (input.systemPrompt?.startsWith('SESSION MEMORY UPDATE.')) {
+      return { content: [{ type: 'text', text: '{"goal":"Verify the price","openItems":[{"id":"date","question":"Publication date?","status":"open"}]}' }], usage, stopReason: 'stop' };
+    }
+    captured.push(JSON.stringify(input.messages));
+    if (captured.length === 1) return { content: [], usage, stopReason: 'length' };
+    return h.runtime.completeSimple(model, input, options);
+  } } as unknown as ModelRuntime;
+  const active = await context.prepare(h.view(), runtime, h.model, 4096, new AbortController().signal);
+  const checkpoint = memory.load()!;
+  assert.equal(captured.length, 2);
+  assert.match(captured[0], /raw-marker-1/);
+  assert.doesNotMatch(captured[1], /raw-marker-1/);
+  assert.match(captured[1], /archivedThroughEntryId/);
+  assert.match(JSON.stringify(active), /Publication date\?/);
+  assert.match(h.transcript.readToolResult({ entryId: checkpoint.lastMessageId, toolCallId: 'call-1' }).content, /raw-marker-1/);
 });
 
 check('contract', 'Concurrent transcript flushes append once and durability failure blocks summary requests', async () => {
@@ -317,7 +367,8 @@ check('integration', 'Committed compact context orders summary, kept rounds, att
 
 check('contract', 'Vague summaries, failed hooks and oversized attachments cannot commit a compact context', async () => {
   for (const kind of ['vague-summary', 'missing-next-steps', 'hook-failed', 'oversized-attachment', 'hook-cancelled']) {
-    const h = await harness(); for (let i = 1; i <= 3; i++) toolTurn(h.manager, i);
+    const hardLimit = kind === 'vague-summary' || kind === 'missing-next-steps' ? 18_000 : 21_000;
+    const h = await harness(undefined, hardLimit); for (let i = 1; i <= 3; i++) toolTurn(h.manager, i);
     const controller = new AbortController();
     if (kind === 'vague-summary') h.runtime.completeSimple = async () => ({ content: [{ type: 'text', text: 'We did some work.' }], stopReason: 'stop', usage }) as any;
     if (kind === 'missing-next-steps') h.runtime.completeSimple = async () => ({ content: [{ type: 'text', text: JSON.stringify({ userGoal: 'goal', completedWork: [], keyFiles: [], errorsAndFixes: [], unfinishedTasks: [], nextSteps: [], references: [], sourceGaps: [] }) }], stopReason: 'stop', usage }) as any;

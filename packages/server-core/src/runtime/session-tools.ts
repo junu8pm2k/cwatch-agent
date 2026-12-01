@@ -41,7 +41,10 @@ export class SessionTools implements SourceClient {
     }
     if (name === 'read_session_memory') {
       if (!this.memory) throw Error('session_memory_disabled');
-      return this.memory.load() ?? { initialized: false };
+      const saved = this.memory.load();
+      if (!saved) return { initialized: false };
+      const { scope: _owner, ...visible } = saved;
+      return visible;
     }
     if (name === 'read_transcript') {
       if (!this.transcript) throw Error('session_transcript_unavailable');

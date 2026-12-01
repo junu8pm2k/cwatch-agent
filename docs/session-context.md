@@ -91,7 +91,9 @@ SDK 实锚：已核对安装包 pi-ai 的 ToolResultMessage（toolCallId、toolN
 
 ## 独立持续更新的 Session Memory
 
-Live Pi 运行默认启用 Session Memory，独立保存为 `session-memory/<runId>.json`（`memory` 文档及 `contentHash`）。完整 transcript 继续只追加；正式 compact 仍负责控制活动窗口。Memory 维护当前目标、已完成工作、关键文件、错误与修复、未完成任务、下一步和引用/缺口，不通过删除历史或每次重扫第一条消息更新。
+Live Pi 运行默认启用 Session Memory，独立保存为 `session-memory/<runId>.json`（`memory` 文档及 `contentHash`）。版本 2 检查点包含宿主绑定的 `userId`、`projectId`、`sessionId` 和结构化工作状态。未归档会话使用显式空项目，单用户宿主默认使用本机账户派生的 ID。未记录归属的旧检查点保留在磁盘上，原始转录可用于核对。正在运行的 Live 会话固定使用启动时的项目。
+
+工作状态记录目标、约束、槽位、待确认项和决定。模型按稳定 ID 提交变更，宿主只接受属于当前转录且位于检查点游标之前的消息引用。确认槽位需要值和原始消息引用。现有续跑摘要字段仍可从结构化状态生成，旧模型返回的摘要格式也能转换为工作状态。
 
 | 检查点字段 | 用途 |
 |---|---|
@@ -110,11 +112,13 @@ Live Pi 运行默认启用 Session Memory，独立保存为 `session-memory/<run
 
 Memory 请求与响应分别作为 `cwatch.memory_request` / `cwatch.memory_response` 追加到完整转录，成功后记录 checkpoint 元数据与 `session_memory_updated` Trace；`model_usage.purpose=memory` 纳入累计 Token、模型超时和调查超时，不增加业务决策或业务工具次数。初始化阈值前不会凭空增加维护模型请求，Replay 固定脚本不运行该维护链。
 
-`session__read_session_memory` 可读取本次运行最新文件（尚未初始化时返回 initialized:false），走既有执行器与权限。正式 compact 后会附上已保存 memory、文件路径、lastMessageId 和滞后说明；更新较新的宿主 workflow 状态与新消息优先。Memory 可以滞后，最终 respond 后不强制额外更新，也不自动作为跨运行长期记忆或崩溃恢复入口。
+`session__read_session_memory` 读回当前会话的最新状态。主模型上下文在预算允许时加入工作状态摘要，目标约为 2,000 个估算 tokens，优先保留有效约束、待确认项和仍有关联的槽位。较新的宿主状态和新用户消息优先。压缩后通过检查点版本和游标标记状态的覆盖范围。工具正文占位符带有 `entryId`、`toolCallId` 与回读工具名，原文由当前会话的转录按页返回。
+
+Memory 首次调用最多取六个完整增量回合，受维护请求的总 token 预算约束。维护调用使用独立的请求取消信号，宿主保留主请求的输出额度，实际用量计入整局总预算。正式压缩在软阈值触发时，若输出截断、JSON 不可用、维护超时或额度不足，而且保留上下文仍通过硬限制，就记录 `cwatch.compact_deferred` 并继续推理。冷却期间仍会测量上下文，硬上限或反应式压缩继续执行原有检查。
 
 程序调用者可通过 `RuntimeOptions.sessionMemory` 调整 initializeTokens、growthTokens、toolCalls、maxInputChars，或设为 false 关闭。默认维护输入最多 48,000 字符，同时受总上下文与模型窗口约束。一般模型首次输出最多 1,024 Token、重试最多 4,096 Token；支持 Step 5 专用推理契约的模型初始化输出最多 4,096 Token、已有检查点增量更新最多 6,144 Token、重试最多 8,192 Token，均受调用者单次额度、模型上限及剩余总预算限制。重试重新获取预算，输入缩至首个完整增量轮次（首轮已满足 12,000 字符恢复预算时保持完整工具摘要与完整旧记忆条目，不拦腰截断；超大单轮仍按工具结果裁剪拟合），其余增量通过 pendingMessages 留待后续更新。输出截断最多补一次。JSON 或字段校验失败会把缺失字段、字段类型和多余字段等具体错误放进下一次请求的 `validationErrors`。每次更新最多发出三次请求。完整通过格式及 12,000 字符的正文校验后才保存。
 
-维护请求的推理契约按实际端点核对。仅对 HTTPS 官方 api.stepfun.com / api.stepfun.ai 的 step-5-preview 使用官方 reasoning_effort=low 与 response_format=json_object，经 SDK samplingParams 传递；low 不承诺关闭 thinking，推理与正文仍共享输出预算。正式压缩摘要在同类 Step 5 官方端点也复用该维护契约（首次最多 6,144 Token，遇到输出截断或非法 JSON 时受控重试一次，最多 8,192 Token；供应商 `error` 响应不重试）。其他模型不猜测供应商参数，也不把 SDK 的 thinking/off 配置当作供应商已关闭推理的证据。依据为 [Step 5 官方推理参数说明](https://platform.stepfun.com/cookbook/step-5-reasoning)。SDK 通用 HTTP 重试显式设为 0。cwatch.memory_wire_request 保存不含凭据的实际输出上限、推理档位、格式和工具数量；cwatch.memory_recovery / cwatch.memory_degraded 记录 retry/stop/degrade、熔断状态及正文、thinking 字符数。每次已返回的 usage 都在判断恢复前计量；取消但没有返回 usage 的请求只保留请求证据，不虚构零用量。恢复仍受模型/运行超时及同一取消信号控制，不新增自动续跑承诺。
+维护请求的推理契约按实际端点核对。HTTPS 官方 api.stepfun.com / api.stepfun.ai 的 `step-5` 和 `step-5-preview` 使用 `reasoning_effort=low` 和 `response_format=json_object`，推理与正文共享输出预算。正式压缩摘要复用该契约，首次最多 6,144 tokens，输出截断或非法 JSON 时重试一次，最多 8,192 tokens。供应商错误响应不会重试。 [Step 5 官方规格](https://platform.stepfun.com/docs/zh/guides/models/step-5)
 
 ## 供应商长度拒绝后的反应式恢复
 

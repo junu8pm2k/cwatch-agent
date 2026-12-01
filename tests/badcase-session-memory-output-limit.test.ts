@@ -212,6 +212,10 @@ check('contract', 'Badcase bad-session-memory-output-limit-and-site-scope: attem
   assertCompleteApiRounds(requests[1].input.newMessages.map(m => m.message));
   const resultIds = requests[1].input.newMessages.filter(m => m.message.role === 'toolResult').map(m => m.message.toolCallId);
   assert.deepEqual(resultIds, ['f1', 'f2', 'f3', 'f4']);
+  const archived = requests[1].input.newMessages.find(m => m.entryId === lastId);
+  assert.match(JSON.stringify(archived?.message.content), /session__read_tool_result/);
+  const original = transcript.readToolResult({ entryId: lastId, toolCallId: 'f4', offset: 9420 });
+  assert.match(original.content, /DOC_4_END/);
   const saved = memory.load()!;
   assert.equal(saved.revision, 1);
   assert.equal(saved.lastMessageId, lastId);

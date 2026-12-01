@@ -62,6 +62,8 @@ export interface AgentRuntimeOptions extends LimitOptions {
   onLiveTraceReady?: (info: LangfuseLiveInfo) => void;
   onPostCompact?: (request: CompactRequest, signal: AbortSignal) => Promise<CompactAttachment[]>;
   sessionMemory?: false | Partial<SessionMemoryPolicy>;
+  /** Trusted runtime ownership, supplied by the host and never from a model argument. */
+  sessionMemoryOwner?: { userId?: string; projectId: string | null };
   promptCache?: 'none' | 'short';
   /** SDK tools run through the same host policy/trace as business tools. */
   builtinTools?: boolean;
@@ -113,7 +115,7 @@ export async function runTask(rawTask: unknown, model: ModelPort, registry: Tool
     else otelTracer.onToolTraceEvent(event.type, event.data);
     options.onEvent?.(event);
   });
-  const transcript = model.runSession ? new SessionTranscript(store, runId, redactor) : undefined;
+  const transcript = model.runSession ? new SessionTranscript(store, runId, redactor, options.sessionMemoryOwner) : undefined;
   const memoryPolicy = options.sessionMemory === false ? undefined : SessionMemoryPolicySchema.parse(options.sessionMemory ?? {});
   const memory = transcript && memoryPolicy ? new SessionMemoryStore(store, transcript, task.taskId, memoryPolicy, redactor) : undefined;
   const state: AgentState = { task, observations: [], decisions: [], iteration: 0, ...(options.nextUserMessage && !isInvestigationTask(task) ? { userMessages: [task.instruction] } : {}) };
@@ -337,10 +339,14 @@ export async function runTask(rawTask: unknown, model: ModelPort, registry: Tool
         if (request.operation === 'commit' && saved) trace.emit('session_memory_updated', { revision: saved.revision, lastMessageId: saved.lastMessageId, path: memory.key, windowTokens: saved.windowTokens, windowGrowthTokens: saved.windowGrowthTokens, toolCallCount: saved.toolCallCount });
         return saved;
       },
-      beforeRequest: () => {
+      beforeRequest: purpose => {
         signal.throwIfAborted();
         if (totalTokens >= limits.maxTokens) throw exceeded('tokens', limits.maxTokens, totalTokens);
         clearTimeout(modelTimer);
+        if (purpose !== 'turn') {
+          const available = Math.max(0, limits.maxTokens - totalTokens - limits.maxOutputTokens);
+          return { maxOutputTokens: Math.min(limits.maxOutputTokens, Math.floor(available / 2)), maxTotalTokens: available, timeoutMs: limits.modelTimeoutMs };
+        }
         modelTimer = setTimeout(() => modelTimeout.abort(exceeded('model_timeout', limits.modelTimeoutMs, limits.modelTimeoutMs)), limits.modelTimeoutMs);
         return { maxOutputTokens: Math.min(limits.maxOutputTokens, limits.maxTokens - totalTokens) };
       },
@@ -353,8 +359,11 @@ export async function runTask(rawTask: unknown, model: ModelPort, registry: Tool
           budgets: budgetSnapshot() })
           .map(attachment => ({ ...attachment, content: JSON.stringify(redactor.clean(JSON.parse(attachment.content))) }));
         const savedMemory = memory?.load();
-        if (savedMemory) attachments.push({ name: 'Session memory', content: JSON.stringify({ path: memory!.key, ...savedMemory,
-          freshness: 'State as of lastMessageId; newer host workflow state and messages take precedence.' }) });
+        if (savedMemory) attachments.push({ name: 'Session memory', content: JSON.stringify({
+          revision: savedMemory.revision, lastMessageId: savedMemory.lastMessageId, pendingMessages: savedMemory.pendingMessages,
+          tool: 'session__read_session_memory',
+          freshness: 'State as of lastMessageId; newer host workflow state and messages take precedence.',
+        }) });
         if (transcript && !policy.visibleTools(task, registry).some(tool => tool.proxy_name === 'session__read_transcript' && contextPipeline.isDisclosed(tool))) throw new Error('context_transcript_unavailable: transcript lookup tool is no longer active');
         return PostCompactResultSchema.parse(redactor.clean({ attachments, hookResults, ...(transcript ? { transcript: transcript.reference() } : {}) }));
       },

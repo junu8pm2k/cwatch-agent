@@ -134,6 +134,7 @@ export interface ToolAdmission {
   skipped?: ToolBudgetSkip;
 }
 export interface ModelInput { state: AgentState; stable: string; volatile: string; tools: ToolBinding[]; sessionId?: string; conversation?: boolean; completionInstruction?: string; contextChars?: number; maxOutputTokens?: number; maxResponseChars?: number; sessionMemoryPolicy?: SessionMemoryPolicy; promptCache?: 'none' | 'short'; toolBudgets?: ToolBudgetSnapshot }
+export interface ModelRequestAllowance { maxOutputTokens: number; maxTotalTokens?: number; timeoutMs?: number }
 export interface AgentSessionHooks {
   beforeModel(): ModelInput | Promise<ModelInput>;
   onDecision(decision: Decision): void | Promise<void>;
@@ -142,7 +143,7 @@ export interface AgentSessionHooks {
   onObservation(name: string, result: unknown, sdkToolCallId?: string): void | Promise<void>;
   onUsage(usage: unknown, purpose?: 'turn' | 'summary' | 'memory' | 'rejected'): void | Promise<void>;
   onTranscript?(entries: Record<string, unknown>[]): void | Promise<void>;
-  beforeRequest?(purpose: 'turn' | 'summary' | 'memory'): { maxOutputTokens: number } | Promise<{ maxOutputTokens: number }>;
+  beforeRequest?(purpose: 'turn' | 'summary' | 'memory'): ModelRequestAllowance | Promise<ModelRequestAllowance>;
   sessionMemory?(request: SessionMemoryRequest): SessionMemoryState | null | Promise<SessionMemoryState | null>;
   afterCompact?(request: CompactRequest): PostCompactResult | Promise<PostCompactResult>;
   /** A final answer ends a user turn. null closes the conversation; absence keeps one-shot behavior. */

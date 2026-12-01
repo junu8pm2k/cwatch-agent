@@ -18,7 +18,7 @@ import { langfusePayload } from '@cwatch/shared/sessions/langfuse';
 import { hash, type CompetitorTask, type Decision, type GenericTask, type ModelInput } from "@cwatch/core/types";
 import { PrerequisiteManager } from '@cwatch/shared/agent/core/prerequisite-manager';
 
-type Step = Exclude<Decision, { kind: 'call_tools' }> | { calls: Array<{ id?: string; name: string; args: unknown }>; finish?: string; text?: string; thinking?: string } | { http: number } | { hold: true };
+type Step = Exclude<Decision, { kind: 'call_tools' }> | { calls: Array<{ id?: string; name: string; args: unknown }>; finish?: string; text?: string; thinking?: string; usage?: Options['usage'] } | { http: number } | { hold: true };
 let providerSequence = 0;
 const op = (action: 'collect' | 'modify' | 'send' | 'publish' = 'collect') => ({ name: 'op', description: 'test source', action, inputSchema: emptySchema });
 const plan = (value = { ...task(), allowedSources: ['official'] }) => ({ ...json<Decision[]>('fixtures/model-script.json')[0], args: { ...json('fixtures/model-script.json')[0].args, taskId: value.taskId, sources: value.allowedSources } }) as Decision;
@@ -82,7 +82,8 @@ async function sessionCase(steps: Step[], options: Options = {}) {
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       const chunk = { id: 'fixture-' + requests.length, object: 'chat.completion.chunk', created: 1, model: 'fixture-session', choices: [{ index: 0, delta, finish_reason: null as string | null }] };
       res.write('data: ' + JSON.stringify(chunk) + '\n\n');
-      res.write('data: ' + JSON.stringify({ ...chunk, choices: [{ index: 0, delta: {}, finish_reason: 'calls' in step && step.finish ? step.finish : calls.length ? 'tool_calls' : 'stop' }], usage: options.usage === null ? undefined : options.usage ?? { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 } }) + '\n\n');
+      const reportedUsage = 'usage' in step ? step.usage : options.usage;
+      res.write('data: ' + JSON.stringify({ ...chunk, choices: [{ index: 0, delta: {}, finish_reason: 'calls' in step && step.finish ? step.finish : calls.length ? 'tool_calls' : 'stop' }], usage: reportedUsage === null ? undefined : reportedUsage ?? { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 } }) + '\n\n');
       res.end('data: [DONE]\n\n');
     } catch (error) { serverErrors.push(error); if (!res.headersSent) res.writeHead(500); res.end('fixture server failure'); }
   });
@@ -426,8 +427,8 @@ check('integration', 'Real Pi repeated memory exhaustion degrades with cooldown,
 });
 
 check('contract', 'Real Pi hard memory budget failure still stops the run and marks the waiting model turn blocked', async () => {
-  const actual = await sessionCase(full(), { runtime: { maxTokens: 200, sessionMemory: { initializeTokens: 1 } }, memorySteps: [
-    { calls: [], thinking: 'first exhausted', finish: 'length' },
+  const actual = await sessionCase(full(), { runtime: { maxTokens: 30_000, sessionMemory: { initializeTokens: 1 } }, memorySteps: [
+    { calls: [], thinking: 'first exhausted', finish: 'length', usage: { prompt_tokens: 30_000, completion_tokens: 1024, total_tokens: 31_024 } },
   ] });
   assert.equal(actual.result.status, 'failed');
   assert.match(actual.result.error ?? '', /budget_tokens/);
@@ -466,8 +467,10 @@ check('integration', 'Session memory stays separate from compaction and is reatt
   assert.ok(entries.some(entry => entry.type === 'compaction'));
   assert.ok(entries.some(entry => entry.customType === 'cwatch.post_compact_attachment' && String(entry.content).includes('Session memory')));
   assert.match(JSON.stringify(actual.requests.at(-1)), /State as of lastMessageId/);
+  assert.match(JSON.stringify(actual.requests.at(-1)), /WORKING MEMORY/);
   const saved = actual.data.read<any>('session-memory/' + actual.result.runId + '.json', null).memory;
   assert.equal(saved.revision, updates); assert.equal(saved.policy.initializeTokens, 12_000);
+  assert.equal(saved.scope.sessionId, actual.result.runId);
   assert.equal(actual.source.calls.length, 3);
 });
 check('contract', 'Pi session step budget prevents the next HTTP request', async () => {
@@ -752,9 +755,9 @@ check('contract', 'Pi session run timeout terminates a pending provider request 
 });
 check('contract', 'Pi session stops when the retained complete tool turn alone exceeds the active character budget', async () => {
   const large = plan() as Extract<Decision, { kind: 'call_tool' }>;
-  large.args.objective = 'x'.repeat(30_000);
-  const actual = await sessionCase([large], { runtime: { contextChars: 20_000 } });
-  assert.match(actual.result.error!, /context_budget_exceeded/); assert.equal(actual.requests.length, 1);
+  large.args.objective = 'x'.repeat(65_000);
+  const actual = await sessionCase([large], { runtime: { contextChars: 45_000, maxResponseChars: 90_000 } });
+  assert.match(actual.result.error!, /context_budget_exceeded/); assert.equal(actual.requests.length, 1, actual.result.error);
   assert.equal(actual.state.observations.length, 1);
 });
 check('integration', 'Pi sessions keep concurrent tasks, transcripts and reports isolated', async () => {

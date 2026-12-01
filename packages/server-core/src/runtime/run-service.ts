@@ -89,6 +89,8 @@ interface Pending { request: PendingRunApproval; resolve: (answer: boolean | str
 interface Managed { view:RunSnapshot; data:FileStore; controller:AbortController; pending:Map<string,Pending>; listeners:Set<(view:RunSnapshot)=>void>; job?:Promise<void>; reportPath?:string; tools:Map<string,{name:string;sdkToolCallId?:string}>; redactor:Redactor; input?: { signal: AbortSignal; resolve: (message: string | null) => void }; acceptedMessages?: Map<string,string> }
 export interface RunServiceOptions {
   root: string; outputRoot?:string;
+  /** Authenticated owner when embedded in a host with user identity. */
+  memoryUserId?: string;
   /** Trusted host seams for deterministic integration tests; never accepted through HTTP. */
   modelFactory?: (mode:'live'|'replay', task:AgentTask, configs:SourceConfig[])=>ModelPort;
   intentModelFactory?: (choice?: RunModelChoice) => Pick<ModelPort, 'decide'>;
@@ -171,6 +173,7 @@ export class RunService {
     const run = this.require(runId);
     this.verifyProject(projectId);
     if (run.view.projectId !== (projectId ?? undefined)) {
+      if (run.view.mode === 'live' && active(run.view.status)) throw Error('run_active: 运行中的会话保留启动时的项目归属。');
       run.view.projectId = projectId ?? undefined;
       this.changed(run);
     }
@@ -297,6 +300,7 @@ export class RunService {
         const toolBudgets=defaultWebToolBudgets(maxTokens);
         const result=await (isInvestigationTask(task)?runInvestigation:runAgent)(task,model,registry,run.data,input.mode,{
           timeoutMs,toolTimeoutMs,maxTokens,
+          sessionMemoryOwner: { userId: this.options.memoryUserId, projectId: input.projectId ?? null },
           maxSteps:input.limits.maxSteps??toolBudgets.maxSteps,
           maxToolCalls:input.limits.maxToolCalls??toolBudgets.maxToolCalls,
           maxSameToolCalls:input.limits.maxSameToolCalls,
