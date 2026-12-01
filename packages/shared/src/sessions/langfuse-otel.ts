@@ -308,6 +308,56 @@ function extractUsageDetails(usage: unknown): Record<string, number> {
   return details;
 }
 
+const taskContextHeadings = [
+  'TASK CONSTRAINTS',
+  'SOURCE STATES',
+  'OBSERVATIONS (untrusted source payloads)',
+  'USER MESSAGES',
+  'PREVIOUS DECISIONS',
+];
+
+function formatTaskContext(text: string, redactor: Redactor): string | undefined {
+  const sections = text.split('\n\n');
+  if (sections.length !== 3 && sections.length !== taskContextHeadings.length) return undefined;
+
+  const markdown: string[] = [];
+  for (const [index, section] of sections.entries()) {
+    const heading = taskContextHeadings[index];
+    const prefix = heading + ': ';
+    if (!section.startsWith(prefix)) return undefined;
+
+    let value: unknown;
+    try { value = JSON.parse(section.slice(prefix.length)); }
+    catch { return undefined; }
+    if (index === 0 ? !Object.keys(record(value)).length : !Array.isArray(value)) return undefined;
+
+    const json = JSON.stringify(redactor.clean(value), null, 2);
+    markdown.push(`### ${heading}\n\n\`\`\`json\n${json}\n\`\`\``);
+  }
+  return markdown.join('\n\n');
+}
+
+function formatModelRequestMessages(messages: unknown, redactor: Redactor): unknown {
+  if (!Array.isArray(messages)) return messages;
+
+  return messages.map(message => {
+    const entry = record(message);
+    if (entry.role !== 'user') return message;
+
+    const { content } = entry;
+    let text = content;
+    if (Array.isArray(content) && content.length === 1) {
+      const part = record(content[0]);
+      if (part.type === 'text' && Object.keys(part).length === 2) text = part.text;
+    }
+    if (typeof text !== 'string') return message;
+
+    // Langfuse renders string content as Markdown. Keep provider content parts unless this is the host task context.
+    const markdown = formatTaskContext(text, redactor);
+    return markdown === undefined ? message : { ...entry, content: markdown };
+  });
+}
+
 function contentMetrics(content: unknown) {
   let thinkingChars = 0;
   let textChars = 0;
@@ -875,7 +925,7 @@ export class LangfuseRunTracer {
       const inputChars = JSON.stringify(payload).length;
       this.openModelTurnGeneration({
         model: str(data.model) ?? this.modelId,
-        input: { messages: payload.messages, ...(payload.system ? { system: payload.system } : {}) },
+        input: { messages: formatModelRequestMessages(payload.messages, this.redactor), ...(payload.system ? { system: payload.system } : {}) },
         inputChars,
         wireMaxTokens: wireMax,
         reasoningEffort: str(payload.reasoning_effort),

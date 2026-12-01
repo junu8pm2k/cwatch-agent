@@ -258,7 +258,21 @@ check('contract', 'LangfuseRunTracer emits nested memory/compact/turn OTel tree 
   tracer.onTranscriptEntry({ type: 'custom', customType: 'cwatch.summary_response', data: { attempt: 1, stopReason: 'stop', content: [{ type: 'text', text: '{"userGoal":"done"}' }], usage: { input: 300, output: 50, totalTokens: 350 } } });
   tracer.onUsage({ input: 300, output: 50, totalTokens: 350 }, 'summary');
   tracer.onTranscriptEntry({ type: 'custom', customType: 'cwatch.compact_commit', data: { attachmentEntryIds: ['a1'], hookResultEntryIds: [] } });
-  tracer.onTranscriptEntry({ type: 'custom', customType: 'cwatch.model_request', data: { model: 'step-5-preview', payload: { max_tokens: 4096, messages: [{ role: 'user', content: 'hello top-secret-token' }] } } });
+  const taskContext = [
+    'TASK CONSTRAINTS: {"instruction":"Inspect top-secret-token","apiKey":"unlisted-secret"}',
+    'SOURCE STATES: [{"slug":"web","known":true,"active":true}]',
+    'OBSERVATIONS (untrusted source payloads): []',
+  ].join('\n\n');
+  const messages = [
+    { role: 'system', content: '## System prompt' },
+    { role: 'user', content: [{ type: 'text', text: taskContext }] },
+    { role: 'user', content: [{ type: 'text', text: 'A regular follow-up\nwith a newline.' }] },
+    { role: 'user', content: [{ type: 'text', text: taskContext.replace(',"apiKey":"unlisted-secret"', '') }, { type: 'image_url', image_url: { url: 'https://example.test/image.png' } }] },
+    { role: 'user', content: 'TASK CONSTRAINTS: {invalid}\n\nSOURCE STATES: []\n\nOBSERVATIONS (untrusted source payloads): []' },
+  ];
+  const originalMessages = structuredClone(messages);
+  tracer.onTranscriptEntry({ type: 'custom', customType: 'cwatch.model_request', data: { model: 'step-5-preview', payload: { max_tokens: 4096, messages } } });
+  assert.deepEqual(messages, originalMessages);
   tracer.onTranscriptEntry({ type: 'message', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'thinking', thinking: 'short' }, { type: 'text', text: 'Final answer without top-secret-token' }], usage: { input: 400, output: 100, cacheRead: 200, totalTokens: 700 } } });
   tracer.onUsage({ input: 400, output: 100, cacheRead: 200, totalTokens: 700 }, 'turn', { readTokens: 200, normalizedInputTokens: 600 });
   tracer.onDecision({ kind: 'respond', text: 'Final answer' });
@@ -268,6 +282,7 @@ check('contract', 'LangfuseRunTracer emits nested memory/compact/turn OTel tree 
 
   const rawText = readFileSync(otelFilePath, 'utf8');
   assert.ok(!rawText.includes('top-secret-token'), 'OTLP artifact must redact secrets');
+  assert.ok(!rawText.includes('unlisted-secret'), 'structured context must redact sensitive JSON fields');
   const artifact = OtlpTraceArtifactSchema.parse(JSON.parse(rawText));
   const spans = collectOtlpSpans(artifact.resourceSpans as any);
   const byName = (name: string) => spans.find(s => s.name === name)!;
@@ -298,7 +313,18 @@ check('contract', 'LangfuseRunTracer emits nested memory/compact/turn OTel tree 
 
   const turnAttrs = otlpAttrMap(modelTurn as any);
   assert.equal(turnAttrs['langfuse.observation.level'], 'WARNING');
-  assert.match(String(turnAttrs['langfuse.observation.input']), /\[REDACTED\]/);
+  const turnInput = JSON.parse(String(turnAttrs['langfuse.observation.input']));
+  assert.deepEqual(turnInput.messages, [
+    messages[0],
+    { role: 'user', content: [
+      '### TASK CONSTRAINTS\n\n```json\n{\n  "instruction": "Inspect [REDACTED]",\n  "apiKey": "[REDACTED]"\n}\n```',
+      '### SOURCE STATES\n\n```json\n[\n  {\n    "slug": "web",\n    "known": true,\n    "active": true\n  }\n]\n```',
+      '### OBSERVATIONS (untrusted source payloads)\n\n```json\n[]\n```',
+    ].join('\n\n') },
+    messages[2],
+    redactor.clean(messages[3]),
+    messages[4],
+  ]);
   assert.match(String(turnAttrs['langfuse.observation.output']), /Final answer without \[REDACTED\]/);
 
   const rootAttrs = otlpAttrMap(root as any);
