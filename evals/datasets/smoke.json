@@ -3,10 +3,10 @@
   "dataset": {
     "id": "local-cwatch-benchmark-v3",
     "name": "cwatch/benchmark/v3",
-    "revision": "a73165b781f3a1be959338d49a44ea8f0b2267a1702e8c54b9ba58b2e7f0f312"
+    "revision": "c146116ddcf2f71468fdbf2f10d88a1bd47b94a2da3b7d2ee7751a02ec215b79"
   },
   "suite": "smoke",
-  "sha256": "8c30b6856d3c6b924375dcfc69e3c687a68a00ada9263379b0e68341c33c49ac",
+  "sha256": "5d4d0ce3f658fb62b25b5b09eece0679119c189022a9d2b41d2fc670bad08c64",
   "cases": [
     {
       "id": "inventory-count",
@@ -162,6 +162,12 @@
               "policy": "allow",
               "tools": [
                 {
+                  "name": "session__load_skill",
+                  "arguments": {
+                    "name": "competitor-review"
+                  }
+                },
+                {
                   "name": "session__read_skill_resource",
                   "arguments": {
                     "skill": "competitor-review",
@@ -290,6 +296,12 @@
               "stage": "request",
               "policy": "allow",
               "tools": [
+                {
+                  "name": "session__load_skill",
+                  "arguments": {
+                    "name": "competitor-review"
+                  }
+                },
                 {
                   "name": "session__read_skill_resource",
                   "arguments": {
