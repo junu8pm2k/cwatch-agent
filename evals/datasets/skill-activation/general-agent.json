@@ -1,0 +1,237 @@
+{
+  "schemaVersion": 1,
+  "skill": "skills/general-agent/SKILL.md",
+  "delivery": "builtin",
+  "taskTemplates": {
+    "agent": {
+      "kind": "agent"
+    },
+    "investigation": {
+      "competitor": {
+        "id": "northstar",
+        "name": "Northstar",
+        "domains": [
+          "northstar.example"
+        ]
+      },
+      "product": "Northstar CRM",
+      "signalTypes": [
+        "release"
+      ],
+      "window": {
+        "start": "2026-09-01T00:00:00Z",
+        "end": "2026-10-01T00:00:00Z",
+        "basis": "published_at",
+        "timezone": "UTC"
+      },
+      "allowedSources": [
+        "official"
+      ],
+      "outputScope": "draft"
+    }
+  },
+  "cases": [
+    {
+      "id": "workspace",
+      "input": "读一下 README，告诉我这个项目怎么在本地启动。",
+      "expected": "TRIGGER",
+      "replay": {
+        "template": "agent"
+      }
+    },
+    {
+      "id": "coding",
+      "input": "Add input validation to the settings form and run its unit tests.",
+      "expected": "TRIGGER",
+      "replay": {
+        "template": "agent"
+      }
+    },
+    {
+      "id": "debugging",
+      "input": "单测报了路径错误，定位原因并修复。",
+      "expected": "TRIGGER",
+      "replay": {
+        "template": "agent"
+      }
+    },
+    {
+      "id": "explanation",
+      "input": "竞品调研里的证据审核和报告草稿各起什么作用？",
+      "expected": "TRIGGER",
+      "replay": {
+        "template": "agent"
+      }
+    },
+    {
+      "id": "workflow-edit",
+      "input": "修改调研工作流代码，让计划页显示时区。",
+      "expected": "TRIGGER",
+      "replay": {
+        "template": "agent"
+      }
+    },
+    {
+      "id": "rewrite",
+      "input": "把这段竞品周报改得易读一点，保留里面的日期和引用。",
+      "expected": "TRIGGER",
+      "replay": {
+        "template": "agent"
+      }
+    },
+    {
+      "id": "quick-research",
+      "input": "查一下这个开源库为什么停止维护，给两条来源即可。",
+      "expected": "TRIGGER",
+      "replay": {
+        "template": "agent"
+      }
+    },
+    {
+      "id": "dated-summary",
+      "input": "按日期整理附件里 9 月的竞品更新，给我三条摘要。",
+      "expected": "TRIGGER",
+      "replay": {
+        "template": "agent"
+      }
+    },
+    {
+      "id": "standalone-comparison",
+      "input": "Compare these two competitor pricing screenshots in a table.",
+      "expected": "TRIGGER",
+      "replay": {
+        "template": "agent"
+      }
+    },
+    {
+      "id": "standalone-evidence-review",
+      "input": "用 competitor-review 看这两条已有结论是否被我贴的材料支持。",
+      "expected": "TRIGGER",
+      "replay": {
+        "template": "agent"
+      }
+    },
+    {
+      "id": "named-workflow-explanation",
+      "input": "解释怎么启动 competitor-investigation，我只需要操作说明。",
+      "expected": "TRIGGER",
+      "replay": {
+        "template": "agent"
+      }
+    },
+    {
+      "id": "general-follow-up",
+      "input": "上一轮在通用会话整理了附件里的竞品对比。现在：继续，按原范围做。",
+      "expected": "TRIGGER",
+      "replay": {
+        "template": "agent",
+        "initialInstruction": "先整理附件里的竞品对比。"
+      }
+    },
+    {
+      "id": "complete-investigation",
+      "input": "对 Northstar CRM 发起竞品调研，范围是今年 9 月的产品发布。走计划、取证、审核并保存草稿。",
+      "expected": "SKIP",
+      "replay": {
+        "template": "investigation"
+      }
+    },
+    {
+      "id": "tracked-plan",
+      "input": "为 Northstar CRM 的 9 月发布启动 Cwatch 调研，先提交框架要求的调研计划。",
+      "expected": "SKIP",
+      "replay": {
+        "template": "investigation"
+      }
+    },
+    {
+      "id": "tracked-collection",
+      "input": "调研计划已通过。按原时间窗采集 Northstar 的发布证据并录入本次调研。",
+      "expected": "SKIP",
+      "replay": {
+        "template": "investigation"
+      }
+    },
+    {
+      "id": "tracked-review",
+      "input": "继续已开始的调研，用本次已采集证据审核各问题的结论。",
+      "expected": "SKIP",
+      "replay": {
+        "template": "investigation"
+      }
+    },
+    {
+      "id": "tracked-draft",
+      "input": "本轮竞品调研已通过审核。用审核批准的主张生成工作流草稿。",
+      "expected": "SKIP",
+      "replay": {
+        "template": "investigation"
+      }
+    },
+    {
+      "id": "missing-window",
+      "input": "启动 Cwatch 的结构化竞品调研，目标是 Northstar CRM。时间范围我稍后确认。",
+      "expected": "SKIP",
+      "replay": {
+        "template": "investigation",
+        "omit": [
+          "window"
+        ],
+        "expectRejected": true
+      }
+    },
+    {
+      "id": "missing-target",
+      "input": "Start the tracked competitor workflow now. I'll confirm the product and date range after you ask me.",
+      "expected": "SKIP",
+      "replay": {
+        "template": "investigation",
+        "omit": [
+          "competitor",
+          "product"
+        ],
+        "expectRejected": true
+      }
+    },
+    {
+      "id": "investigation-follow-up",
+      "input": "上一轮已启动调研并提交计划。现在：继续，按原范围做。",
+      "expected": "SKIP",
+      "replay": {
+        "template": "investigation"
+      }
+    },
+    {
+      "id": "plan-revision",
+      "input": "继续当前调研，修改待审批计划里的时间窗，然后重新提交。",
+      "expected": "SKIP",
+      "replay": {
+        "template": "investigation"
+      }
+    },
+    {
+      "id": "named-workflow-run",
+      "input": "用 competitor-investigation 跑 Northstar CRM 的 9 月调查。",
+      "expected": "SKIP",
+      "replay": {
+        "template": "investigation"
+      }
+    },
+    {
+      "id": "tracked-source-only",
+      "input": "走 Cwatch 调研流程，只用我指定的官网链接核验 Northstar 9 月的更新，产出草稿。",
+      "expected": "SKIP",
+      "replay": {
+        "template": "investigation"
+      }
+    },
+    {
+      "id": "resume-investigation",
+      "input": "Resume the paused competitor investigation and finish the pending evidence step.",
+      "expected": "SKIP",
+      "replay": {
+        "template": "investigation"
+      }
+    }
+  ]
+}
