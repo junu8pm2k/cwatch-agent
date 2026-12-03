@@ -299,8 +299,19 @@ export class PiContextManager {
     const nativeIndices = new Map(this.manager.getEntries().map((entry, index) => [entry.id, index]));
     const priorBoundary = entries.find(entry => entry.type === 'compaction');
     const afterPriorBoundary = (id: string) => !priorBoundary || nativeIndices.get(id)! > nativeIndices.get(priorBoundary.id)!;
-    if (!afterPriorBoundary(lastRound.firstEntryId)) return activeContext;
     if (!reactive && previousRound && afterPriorBoundary(previousRound.firstEntryId) && size(projectSessionEntries(this.manager, entries.slice(previousRound.startIndex))) <= this.maxChars * 0.4) cut = previousRound.startIndex;
+    if (!reactive && !fits) {
+      const followUp = entries.findIndex((entry, index) => index > lastRound.endIndex && entry.type === 'message' && entry.message.role === 'user');
+      if (followUp !== -1) {
+        const recent = entries.slice(lastRound.startIndex);
+        const messages = projectSessionEntries(this.manager, recent);
+        if (pinned && !recent.some(entry => entry.id === pinned.id)) messages.unshift(pinned.message);
+        const retained = this.projectRequest({ ...context, messages }, model, outputTokens, false).pressure;
+        // A fresh user turn can continue from a summary of all completed rounds.
+        if (retained.compact) cut = followUp;
+      }
+    }
+    if (!afterPriorBoundary(entries[cut].id)) return activeContext;
     const prefixEntries = entries.slice(0, cut).filter(entry => entry.id !== pinned?.id);
     const prefix = projectSessionEntries(this.manager, prefixEntries);
     if (!prefix.length) return activeContext;

@@ -71,6 +71,11 @@ check('integration', 'real Pi conversation preserves previous user, assistant an
 check('integration', 'user follow-ups survive real Pi compaction with incremental memory under the same session identity', async () => {
   const data = store(), registry = new ToolRegistry(); let answers = 0;
   const provider = await conversationProvider((request, turn) => {
+    if (turn === 2) {
+      const messages = JSON.stringify(request.messages);
+      assert.match(messages, /FOLLOW-UP-1/);
+      assert.ok(!messages.includes('x'.repeat(5000)), 'the first follow-up must fit without the full previous answer');
+    }
     if (turn === 3) return { kind: 'call_tool', name: 'session__read_session_memory', args: {} };
     if (turn === 4) assert.ok(!JSON.stringify(request.messages).includes('x'.repeat(5000)), 'tool continuation must not revive pre-compact history');
     return { kind: 'respond', text: turn === 1 ? 'FIRST-ANSWER-' + 'x'.repeat(16000) : 'Answer ' + turn + ' for BLUE-17.' };
