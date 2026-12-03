@@ -1,10 +1,13 @@
 ---
 name: competitor-review
 description: >-
-  Review existing competitor claims and their supporting material for entity attribution, chronology, contradictions,
-  and coverage gaps. Use for evidence review of supplied claims or the review phase of a competitor investigation.
-  Do not use to start a fresh collection workflow, create unsupported findings, write a general research brief,
-  or perform unrelated code review.
+  Use to assess whether existing competitor claims are supported by supplied or already collected evidence.
+  This includes checking entity and product attribution, dates, source provenance, scope, conflicting evidence,
+  and gaps, or correcting wording to match what the evidence supports. Use for standalone claim review and
+  for the review phase of an active Cwatch investigation once its findings are ready to assess.
+  Do not use to start a new investigation, plan or conduct its initial collection, or generate new findings.
+  Do not use for transcription, formatting, rewriting, summaries, or side-by-side comparisons that do not
+  request an evidence verdict. Explaining how a Skill works and reviewing code are also outside this scope.
 ---
 
 # Competitor Evidence Review

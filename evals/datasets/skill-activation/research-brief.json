@@ -1,0 +1,128 @@
+{
+  "schemaVersion": 1,
+  "skill": "examples/skills/research-brief/SKILL.md",
+  "delivery": "on-demand",
+  "taskTemplates": {
+    "agent": {
+      "kind": "agent"
+    },
+    "investigation": {
+      "competitor": {
+        "id": "northstar",
+        "name": "Northstar",
+        "domains": ["northstar.example"]
+      },
+      "product": "Northstar CRM",
+      "signalTypes": ["release"],
+      "window": {
+        "start": "2026-09-01T00:00:00+08:00",
+        "end": "2026-10-01T00:00:00+08:00",
+        "basis": "published_at",
+        "timezone": "Asia/Shanghai"
+      },
+      "allowedSources": ["web"],
+      "outputScope": "draft"
+    }
+  },
+  "cases": [
+    {
+      "id": "explicit-source-backed-brief",
+      "input": "用 research-brief 查清 Northstar CRM 9 月的隐私功能有哪些变化，写一段带来源和未确认项的简报。",
+      "expected": "TRIGGER",
+      "replay": { "template": "agent" }
+    },
+    {
+      "id": "synthesize-supplied-reports",
+      "input": "读我附的两份报告，综合回答哪种计费方式更适合低频团队，逐条标出处和假设。",
+      "expected": "TRIGGER",
+      "replay": { "template": "agent", "selectSkill": true }
+    },
+    {
+      "id": "compare-products-with-citations",
+      "input": "为产品会写一页对比简报，比较 Northstar CRM 和 PineDesk 的导出限制。引用双方文档，标清不可比的项。",
+      "expected": "TRIGGER",
+      "replay": { "template": "agent", "selectSkill": true }
+    },
+    {
+      "id": "summarize-disagreeing-sources",
+      "input": "两份说明对是否支持离线模式的说法冲突。写一份短简报，分别列出处、差异和待确认的问题。",
+      "expected": "TRIGGER",
+      "replay": { "template": "agent", "selectSkill": true }
+    },
+    {
+      "id": "traceable-factual-overview",
+      "input": "用附件整理 Northstar CRM 的导出能力现状，按功能分列，标出每项来自哪一页和材料没覆盖的内容。",
+      "expected": "TRIGGER",
+      "replay": { "template": "agent", "selectSkill": true }
+    },
+    {
+      "id": "single-source-synthesis",
+      "input": "只根据这份发布说明，写一份给运营看的变动简报，涵盖已确认功能、影响范围和未提及事项，附段落引用。",
+      "expected": "TRIGGER",
+      "replay": { "template": "agent", "selectSkill": true }
+    },
+    {
+      "id": "brief-request-in-english",
+      "input": "Use research-brief to synthesize these two studies on team onboarding into a short memo with citations and limitations.",
+      "expected": "TRIGGER",
+      "replay": { "template": "agent" }
+    },
+    {
+      "id": "follow-up-adds-evidence",
+      "input": "继续用 research-brief，把新给你的供应商公告并入上一版简报，标出哪些结论变了、哪些仍待证实。",
+      "expected": "TRIGGER",
+      "replay": {
+        "template": "agent",
+        "initialInstruction": "用 research-brief 汇总这两份供应商文档，写一版短简报。"
+      }
+    },
+    {
+      "id": "single-fact-with-citation",
+      "input": "Northstar CRM 在这份公告中的发布日期是哪一天？只给日期和原文来源。",
+      "expected": "SKIP",
+      "replay": { "template": "agent" }
+    },
+    {
+      "id": "shorten-existing-report",
+      "input": "把这段报告压缩到 80 字，保留原意即可。",
+      "expected": "SKIP",
+      "replay": { "template": "agent" }
+    },
+    {
+      "id": "standalone-claim-verdict",
+      "input": "用 competitor-review 逐条判定我写的两条竞品结论是否被原文支持。",
+      "expected": "SKIP",
+      "replay": { "template": "agent" }
+    },
+    {
+      "id": "structured-competitor-workflow",
+      "input": "启动 Cwatch 对 Northstar CRM 的 9 月调研，走计划、取证、审核和工作流草稿。",
+      "expected": "SKIP",
+      "replay": { "template": "investigation" }
+    },
+    {
+      "id": "verbatim-data-extraction",
+      "input": "从附件逐行抄出三个产品的价格和币种，输出 CSV。",
+      "expected": "SKIP",
+      "replay": { "template": "agent" }
+    },
+    {
+      "id": "mention-without-requesting-a-brief",
+      "input": "research-brief 这个 Skill 什么时候用？只解释规则。",
+      "expected": "SKIP",
+      "replay": { "template": "agent" }
+    },
+    {
+      "id": "explicitly-excluded-coding",
+      "input": "别用 research-brief，只修复生成 Markdown 简报的脚本报错。",
+      "expected": "SKIP",
+      "replay": { "template": "agent" }
+    },
+    {
+      "id": "creative-writing",
+      "input": "写一段虚构的产品发布故事，轻松一点。",
+      "expected": "SKIP",
+      "replay": { "template": "agent" }
+    }
+  ]
+}

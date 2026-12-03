@@ -1,0 +1,146 @@
+{
+  "schemaVersion": 1,
+  "skill": "skills/competitor-investigation/SKILL.md",
+  "delivery": "builtin",
+  "taskTemplates": {
+    "agent": {
+      "kind": "agent"
+    },
+    "investigation": {
+      "competitor": {
+        "id": "northstar",
+        "name": "Northstar",
+        "domains": ["northstar.example"]
+      },
+      "product": "Northstar CRM",
+      "signalTypes": ["release", "price"],
+      "window": {
+        "start": "2026-09-01T00:00:00+08:00",
+        "end": "2026-10-01T00:00:00+08:00",
+        "basis": "published_at",
+        "timezone": "Asia/Shanghai"
+      },
+      "allowedSources": ["web"],
+      "outputScope": "draft"
+    },
+    "specified-sources-only": {
+      "competitor": {
+        "id": "northstar",
+        "name": "Northstar",
+        "domains": ["northstar.example"]
+      },
+      "product": "Northstar CRM",
+      "signalTypes": ["release"],
+      "window": {
+        "start": "2026-09-01T00:00:00+08:00",
+        "end": "2026-10-01T00:00:00+08:00",
+        "basis": "published_at",
+        "timezone": "Asia/Shanghai"
+      },
+      "allowedSources": ["web"],
+      "outputScope": "draft",
+      "evidencePolicy": {
+        "scope": "only",
+        "sources": [{ "url": "https://northstar.example/changelog", "kind": "changelog" }]
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "explicit-investigation",
+      "input": "启动 Cwatch 竞品调研，核查 Northstar CRM 9 月的功能更新，走计划、取证、审核并生成本地草稿。",
+      "expected": "TRIGGER",
+      "replay": { "template": "investigation" }
+    },
+    {
+      "id": "investigation-without-skill-name",
+      "input": "对 Northstar CRM 9 月的功能和价格变动做可追溯调查。先列证据计划，逐条核实，再保存带引用的草稿。",
+      "expected": "TRIGGER",
+      "replay": { "template": "investigation" }
+    },
+    {
+      "id": "submit-plan-only",
+      "input": "先为 Northstar CRM 的 9 月调研提交证据计划，等我审批后再开始收集。",
+      "expected": "TRIGGER",
+      "replay": { "template": "investigation" }
+    },
+    {
+      "id": "revise-returned-plan",
+      "input": "当前调研的计划被退回了。保持原时间窗，把证据范围收窄到官网公告后重新提交。",
+      "expected": "TRIGGER",
+      "replay": { "template": "investigation" }
+    },
+    {
+      "id": "continue-collection",
+      "input": "计划已批准。继续跟踪 Northstar CRM 的 9 月发布，按当前调研的问题记录来源和缺口。",
+      "expected": "TRIGGER",
+      "replay": { "template": "investigation" }
+    },
+    {
+      "id": "review-active-run",
+      "input": "本轮调研已完成取证。请分析已收集的材料，并审核调研里各问题的结论。",
+      "expected": "TRIGGER",
+      "replay": { "template": "investigation" }
+    },
+    {
+      "id": "generate-reviewed-draft",
+      "input": "本轮调研的结论已经审核。用通过审核的主张生成工作流草稿。",
+      "expected": "TRIGGER",
+      "replay": { "template": "investigation" }
+    },
+    {
+      "id": "specified-sources-only",
+      "input": "复跑 Northstar CRM 9 月调研，只用我指定的 https://northstar.example/changelog，保留证据缺口并生成草稿。",
+      "expected": "TRIGGER",
+      "replay": { "template": "specified-sources-only" }
+    },
+    {
+      "id": "quick-lookup-with-time-and-source",
+      "input": "帮我快速查一下 Northstar CRM 在 9 月有没有发新功能，给一条来源就行。",
+      "expected": "SKIP",
+      "replay": { "template": "agent" }
+    },
+    {
+      "id": "summarize-supplied-updates",
+      "input": "把附件里的 Northstar CRM 9 月更新按日期整理成三条摘要。",
+      "expected": "SKIP",
+      "replay": { "template": "agent" }
+    },
+    {
+      "id": "standalone-evidence-review",
+      "input": "用 competitor-review 检查我贴的两条结论是否被原文支持。",
+      "expected": "SKIP",
+      "replay": { "template": "agent" }
+    },
+    {
+      "id": "compare-supplied-prices",
+      "input": "比较这两张竞品价格截图的计划和币种，给一张表。",
+      "expected": "SKIP",
+      "replay": { "template": "agent" }
+    },
+    {
+      "id": "write-standalone-brief",
+      "input": "基于我提供的材料，给产品同事写一段 Northstar CRM 9 月更新简报。",
+      "expected": "SKIP",
+      "replay": { "template": "agent" }
+    },
+    {
+      "id": "explain-workflow",
+      "input": "解释怎么启动 competitor-investigation，我只需要操作说明。",
+      "expected": "SKIP",
+      "replay": { "template": "agent" }
+    },
+    {
+      "id": "edit-workflow-code",
+      "input": "修改竞品调研的计划页面，让它显示时间基准和时区。",
+      "expected": "SKIP",
+      "replay": { "template": "agent" }
+    },
+    {
+      "id": "ask-prerequisites-only",
+      "input": "先告诉我在 Cwatch 发起竞品调研需要准备哪些资料，等我确认后再开始。",
+      "expected": "SKIP",
+      "replay": { "template": "agent" }
+    }
+  ]
+}

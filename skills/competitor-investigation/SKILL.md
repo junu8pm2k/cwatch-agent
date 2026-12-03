@@ -1,9 +1,15 @@
 ---
 name: competitor-investigation
 description: >-
-  Produce an evidence-backed local draft for a named competitor or product in Cwatch's investigation workflow.
-  Use when the host supplies a task scope, time window, allowed sources, and investigation tools.
-  Standalone reviews of supplied claims use the evidence review skill.
+  Use when the user wants to start or continue Cwatch's structured competitor investigation. This includes
+  submitting or revising its evidence plan, collecting and analyzing evidence for a defined competitor,
+  product, and time window, reviewing findings within the run, and generating an evidence-backed local draft.
+  A request for a scoped investigation with a plan, traceable evidence, and a saved draft qualifies even if
+  it does not name the Skill. If the user requests the workflow before required scope is known, clarify the
+  missing fields before running it. Do not use for quick lookups, standalone summaries or comparisons of
+  supplied material, questions about how the workflow works, or edits to its code. Use competitor-review
+  for a standalone review of supplied claims. A competitor name, date range, or request for citations alone
+  does not require the structured workflow.
 ---
 
 # Competitor Investigation
