@@ -52,6 +52,20 @@ SDK 实锚：已核对安装包 pi-ai 的 ToolResultMessage（toolCallId、toolN
 
 正式摘要的输入同样使用治理后的结果，不会从完整转录重新塞回已经 microcompact 的长文。现有来源大小、raw 快照及 IPC 帧上限仍独立生效；这里的预算限制的是模型活动上下文。
 
+## 每轮宿主状态
+
+Pi 在每轮业务请求末尾追加一条 `<agent_status>` 消息。宿主代码从当轮工作流和预算计数生成阶段、下一步、待办、时间和已用额度。调研使用任务时区，通用任务使用 UTC。额度剩余量包含适用的单工具上限、全局预算、完成预留和失败上限。
+
+消息顺序为历史、可用的 `WORKING MEMORY`、`<agent_status>`、可用的 `SKILL_META`。状态按请求临时生成，会话历史保留原始用户、助手和工具消息。状态计入窗口和字符预算，接近软阈值时先省略待办和仍有额度的工具。状态字段由宿主维护，Memory 和摘要请求各自使用原有输入。
+
+## 调研交接的上下文感知压缩
+
+Pi 调研会话在分析交给审核、审核交给起草时更新旧工具回执的模型可见视图。完整调研在提交分析后进入审核，简化流程在分析完成后直接进入审核。交接压缩按阶段结果去重，补证产生新一轮分析时可以再次触发。最近两个完整工具轮次保留，原始回执继续通过会话转录按页读取。
+
+审核前先保留已关联的证据和可核对引文，起草前优先保留当前审核回执及报告所需的证据引用。窗口压力达到 80% 时，可将仍需判断相关性的旧只读回执合并为一次摘录请求。宿主提供下一阶段的问题，只有能在该条输入中逐字匹配的摘录才写入投影。摘录请求计入摘要预算，失败时继续使用原有窗口治理和正式摘要。
+
+会话转录记录交接阶段、压缩前后字符数和改写回执数量。Pi 组装请求时在治理后的消息末尾追加当轮 `SKILL_META`。
+
 ## 正式压缩的重建与提交
 
 存储顺序为 `Compact Boundary → Summary Messages → Messages To Keep → Post-Compact Attachments → Hook Results`：Pi 的原生 compaction 条目同时承载边界与摘要，模型可见顺序为摘要、固定初始任务和保留完整轮次、压缩后附件、hook 结果，随后才追加新消息。
@@ -68,7 +82,7 @@ SDK 实锚：已核对安装包 pi-ai 的 ToolResultMessage（toolCallId、toolN
 |---|---|
 | Current workflow state | 已保存计划的路径、哈希和最多 4000 字符预览，阶段、来源采集状态、精确证据/claim ID、review、报告和下一步；计划文件须与宿主已提交版本一致 |
 | Recent resource reads | 最近六个已成功读取的资源，保留路径/原生结果身份、哈希、分页位置、最多 1200 字符片段及明确重读入口；更早资源省略数量与裁剪标记可见 |
-| Loaded skills and resource usage | 已注入内置和用户 Skill 的身份、版本哈希，以及实际读取过的 Skill 资源；注入正文不冒充执行脚本或已阅读所有参考文件 |
+| Loaded skills and resource usage | 内置 Skill 和按需加载的候选 Skill 的版本，以及实际读取过的参考资源 |
 | Current tool and MCP catalog | 当前权限可见且初始已披露的工具名称、绑定 ID、修订、动作、描述和 Schema 哈希；完整定义仍随当次模型请求发送，不重新联网发现工具 |
 | Source guide prerequisites | 来源指南的 current/unread/changed/unavailable/inactive 状态；检查不改变阅读状态，不代替模型主动读取指南 |
 | Execution and agent status | 当前 Pi 子进程生命周期、仅本 runId + taskId 的待审批/执行中/unknown 调用；遇到未决执行优先核对，不自动重放 |

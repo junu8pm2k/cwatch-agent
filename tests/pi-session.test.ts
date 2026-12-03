@@ -25,6 +25,9 @@ const plan = (value = { ...task(), allowedSources: ['official'] }) => ({ ...json
 const call = (name: string, args: Record<string, unknown> = {}): Decision => ({ kind: 'call_tool', name, args });
 const done: Decision = { kind: 'respond', text: 'Saved.' };
 const full = (value?: CompetitorTask): Step[] => [plan(value), call('mcp__official__op'), call('workflow__analyze'), call('workflow__review'), call('workflow__draft', { narrative: 'Fixture report.', claimIds: '$analyzed_claim_ids' }), done];
+const withoutStatusClock = (messages: any[]) => messages.map(message =>
+  typeof message.content === 'string' && message.content.startsWith('<agent_status>\n')
+    ? { ...message, content: message.content.replace(/^当前时间：.*\n/m, '') } : message);
 
 interface Options {
   runtime?: RuntimeOptions; client?: CountingClient; task?: CompetitorTask;
@@ -36,6 +39,7 @@ interface Options {
   setup?: (registry: ToolRegistry, data: FileStore, source: CountingClient) => Promise<void>;
   memoryResponse?: string;
   memorySteps?: Step[];
+  handoffResponse?: (request: any) => string;
   providerError?: (request: any, index: number) => { status: number; message: string; code?: string } | undefined;
   onRequest?: (request: any, index: number, registry: ToolRegistry, data: FileStore) => Promise<void> | void;
 }
@@ -57,12 +61,14 @@ async function sessionCase(steps: Step[], options: Options = {}) {
       if (injected) { res.writeHead(injected.status, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: { message: injected.message, code: injected.code, type: 'invalid_request_error' } })); return; }
       const memoryRequest = JSON.stringify(request.messages[0]).includes('SESSION MEMORY UPDATE.');
       const summaryRequest = memoryRequest || String(request.messages[0]?.content).startsWith('Create a continuation record');
-      const step = memoryRequest && options.memorySteps ? structuredClone(options.memorySteps[memoryIndex++]) : summaryRequest ? { kind: 'respond' as const, text: memoryRequest && options.memoryResponse !== undefined ? options.memoryResponse : JSON.stringify({ userGoal: 'The investigation plan is saved.', completedWork: ['Saved investigation plan'], keyFiles: [], errorsAndFixes: [], unfinishedTasks: ['Finish evidence-backed draft'], nextSteps: ['Continue collecting, then analyze, review and draft using exact tool-returned claim IDs'], references: [], sourceGaps: [] }) } : structuredClone(steps[scriptIndex++]);
+      const handoffRequest = String(request.messages[0]?.content).startsWith('Select verbatim evidence from archived tool results');
+      const step = handoffRequest ? { kind: 'respond' as const, text: options.handoffResponse?.(request) ?? '{"results":[]}' }
+        : memoryRequest && options.memorySteps ? structuredClone(options.memorySteps[memoryIndex++]) : summaryRequest ? { kind: 'respond' as const, text: memoryRequest && options.memoryResponse !== undefined ? options.memoryResponse : JSON.stringify({ userGoal: 'The investigation plan is saved.', completedWork: ['Saved investigation plan'], keyFiles: [], errorsAndFixes: [], unfinishedTasks: ['Finish evidence-backed draft'], nextSteps: ['Continue collecting, then analyze, review and draft using exact tool-returned claim IDs'], references: [], sourceGaps: [] }) } : structuredClone(steps[scriptIndex++]);
       if (!step) throw new Error('unexpected extra provider request');
       if ('hold' in step) return;
       if ('http' in step) { res.writeHead(step.http, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: { message: 'fixture provider failure', type: 'fixture' } })); return; }
       if ('kind' in step && step.kind === 'call_tool' && step.args.claimIds === '$analyzed_claim_ids') {
-        const analysisCall = request.messages.flatMap((message: any) => message.tool_calls ?? []).find((item: any) => item.function.name === 'workflow__analyze');
+        const analysisCall = request.messages.flatMap((message: any) => message.tool_calls ?? []).findLast((item: any) => item.function.name === 'workflow__analyze');
         step.args.claimIds = JSON.parse(request.messages.find((message: any) => message.role === 'tool' && message.tool_call_id === analysisCall.id).content).claims.map((claim: any) => claim.id);
       }
       if ('kind' in step && step.kind === 'call_tool' && step.name === 'session__read_tool_result' && step.args.entryId === '$first_source_result') {
@@ -120,6 +126,29 @@ check('integration', 'Pi AgentSession owns complete tool loop, usage and normali
   assert.equal((actual.events.find(event => event.type === 'usage_reported')!.data.modelUsage as unknown[]).length, 6);
 });
 
+check('integration', 'Pi appends one host agent status and refreshes stages and actual tool budgets', async () => {
+  const actual = await sessionCase(full(), { runtime: { maxSameToolCalls: 1 } });
+  assert.equal(actual.result.status, 'complete', actual.result.error);
+  const statuses = actual.requests.map(request => {
+    const matches = request.messages.filter((message: any) => typeof message.content === 'string' && message.content.startsWith('<agent_status>\n'));
+    assert.equal(matches.length, 1);
+    assert.equal(matches[0].role, 'user');
+    assert.equal(matches[0], request.messages.at(-1));
+    assert.match(matches[0].content, /当前时间：\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \+08:00/);
+    return matches[0].content as string;
+  });
+  assert.match(statuses[0], /当前阶段：plan[\s\S]*下一步：.*workflow__save_plan/);
+  assert.match(statuses[1], /当前阶段：collection/);
+  assert.match(statuses[2], /mcp__official__op 已用 1\/1，剩余 0 次/);
+  assert.ok(!actual.requests[2].tools.some((tool: any) => tool.function.name === 'mcp__official__op'));
+  assert.match(statuses[3], /当前阶段：review[\s\S]*下一步：.*workflow__review/);
+  assert.match(statuses[4], /当前阶段：draft[\s\S]*下一步：.*workflow__draft/);
+  assert.match(statuses[5], /当前阶段：draft_saved/);
+  const entries = actual.data.lines<any>('sessions/' + actual.result.runId + '.jsonl');
+  assert.ok(!entries.some(entry => entry.type === 'message' && JSON.stringify(entry.message.content).includes('<agent_status>')));
+  assert.ok(!actual.requests.some(request => JSON.stringify(request.messages).includes('WORKING MEMORY')));
+});
+
 check('integration', 'provider transport retries a transient HTTP failure within the same turn without replaying tools', async () => {
   const agentTask: GenericTask = { kind: 'agent', taskId: 'retry-provider', instruction: 'Read the source and report the result.',
     allowedSources: ['official'] };
@@ -143,7 +172,8 @@ check('integration', 'an oversized final answer is revised without rerunning too
   assert.equal(actual.requests.length, 3);
   assert.ok(actual.requests.every(request => request.reasoning_effort === 'low'));
   assert.equal(actual.requests[2].tools?.length ?? 0, 0);
-  assert.match(JSON.stringify(actual.requests[2].messages.at(-1).content), /maximum of 3/);
+  assert.match(JSON.stringify(actual.requests[2].messages.at(-2).content), /maximum of 3/);
+  assert.match(actual.requests[2].messages.at(-1).content, /<agent_status>[\s\S]*按用户的长度要求修订答复/);
   assert.equal(actual.events.filter(event => event.type === 'model_requested').length, 3);
   assert.deepEqual(actual.events.filter(event => event.type === 'response_revision_requested').map(event => event.data), [{ iteration: 1, length: 4, limit: 3 }]);
   assert.deepEqual(actual.state.decisions.filter(decision => decision.kind === 'respond'), [{ kind: 'respond', text: '甲🙂\n乙' }]);
@@ -468,6 +498,10 @@ check('integration', 'Session memory stays separate from compaction and is reatt
   assert.ok(entries.some(entry => entry.customType === 'cwatch.post_compact_attachment' && String(entry.content).includes('Session memory')));
   assert.match(JSON.stringify(actual.requests.at(-1)), /State as of lastMessageId/);
   assert.match(JSON.stringify(actual.requests.at(-1)), /WORKING MEMORY/);
+  const resumed = actual.requests.at(-1).messages;
+  assert.equal(resumed.filter((message: any) => String(message.content).startsWith('<agent_status>')).length, 1);
+  assert.match(resumed.at(-1).content, /当前阶段：draft_saved/);
+  assert.ok(actual.requests.filter(request => !request.tools?.length).every(request => !JSON.stringify(request.messages).includes('<agent_status>')));
   const saved = actual.data.read<any>('session-memory/' + actual.result.runId + '.json', null).memory;
   assert.equal(saved.revision, updates); assert.equal(saved.policy.initializeTokens, 12_000);
   assert.equal(saved.scope.sessionId, actual.result.runId);
@@ -477,6 +511,142 @@ check('contract', 'Pi session step budget prevents the next HTTP request', async
   const actual = await sessionCase([plan()], { runtime: { maxSteps: 1 } });
   assert.match(actual.result.error!, /budget_iterations/); assert.equal(actual.requests.length, 1);
   assert.equal(actual.data.executions().length, 1); assert.equal(actual.state.observations.length, 1);
+});
+
+check('integration', 'Pi loads a required review Skill only in its phase and places its catalog after working memory', async () => {
+  const steps = full();
+  steps.splice(3, 0, call('workflow__review'),
+    call('session__load_skill', { name: 'competitor-review' }), call('session__load_skill', { name: 'competitor-review' }));
+  const body = '# REVIEW_BODY_SENTINEL\nCheck the evidence identity.';
+  const actual = await sessionCase(steps, { runtime: {
+    sessionMemory: { initializeTokens: 1 },
+    requiredSkills: ['competitor-review'],
+    userSkills: { documents: [{ name: 'competitor-review', description: 'Review existing claims.', body, hash: 'fixture-version', resources: [] }],
+      readResource: () => { throw Error('unexpected resource read'); } },
+  } });
+  assert.equal(actual.result.status, 'complete', actual.result.error);
+  const main = actual.requests.filter(request => request.tools?.length);
+  assert.equal(main.length, 9);
+  const tail = (index: number) => JSON.stringify(main[index].messages.at(-1));
+  assert.doesNotMatch(tail(2), /SKILL_META/);
+  const firstCatalog = main[3].messages.at(-1);
+  assert.equal(firstCatalog.role, 'user');
+  assert.match(firstCatalog.content, /^<system-reminder>\nSKILL_META.*\n.*"status":"available".*\n<\/system-reminder>$/);
+  assert.match(JSON.stringify(main[4].messages), /skill_load_required/);
+  assert.doesNotMatch(JSON.stringify(main[4].messages), /REVIEW_BODY_SENTINEL/);
+  assert.match(tail(5), /SKILL_META.*loaded/);
+  assert.match(JSON.stringify(main[5].messages.at(-3)), /WORKING MEMORY/);
+  assert.match(main[5].messages.at(-2).content, /<agent_status>[\s\S]*当前阶段：review[\s\S]*<\/agent_status>/);
+  assert.match(JSON.stringify(main[5].messages.find((message: any) => message.role === 'tool' && message.content.includes('REVIEW_BODY_SENTINEL'))), /skill_body/);
+  assert.equal(main[6].messages.filter((message: any) => message.role === 'tool' && message.content.includes('REVIEW_BODY_SENTINEL')).length, 1);
+  assert.match(JSON.stringify(main[6].messages), /skill_already_loaded/);
+  assert.doesNotMatch(tail(7), /SKILL_META/);
+});
+check('integration', 'Investigation handoff compacts collection history before review and preserves counterevidence', async () => {
+  const background = 'BACKGROUND_ONLY_2025 '.repeat(180);
+  const draftBackground = 'REVIEW_ONLY_BACKGROUND '.repeat(130);
+  const counterQuote = 'This release was available only to enterprise customers.';
+  const counter = fixture();
+  counter.raw = '<p>' + counterQuote + '</p>' + draftBackground;
+  counter.signals.push({ ...counter.signals[0], content: { title: counterQuote, value: 'Enterprise only', polarity: 'contradicts' } });
+  const outputs = [{ ...fixture(), status: 'success_empty', signals: [], raw: background }, counter];
+  const source = new CountingClient([op()], async () => outputs.shift()!);
+  const steps = full();
+  steps.splice(2, 0, call('mcp__official__op'));
+  steps.splice(5, 0, call('session__read_tool_result', { entryId: '$first_source_result', offset: 0, limit: 1024 }));
+  const actual = await sessionCase(steps, {
+    client: source,
+    runtime: {
+      userSkills: { documents: [{ name: 'competitor-review', description: 'Review claims', body: 'Verify the source.', hash: 'review-fixture', resources: [] }], readResource: () => { throw Error('unexpected resource read'); } },
+    },
+  });
+  assert.equal(actual.result.status, 'partial', actual.result.error);
+  const requests = actual.requests.filter(request => request.tools?.length);
+  assert.match(JSON.stringify(requests[3].messages), /BACKGROUND_ONLY_2025/);
+  const review = JSON.stringify(requests[4].messages);
+  assert.doesNotMatch(review, /BACKGROUND_ONLY_2025/);
+  assert.ok(review.includes(counterQuote));
+  assert.match(review, /REVIEW_ONLY_BACKGROUND/);
+  assert.match(JSON.stringify(requests[4].messages.at(-1)), /SKILL_META/);
+  const draft = JSON.stringify(requests[5].messages);
+  assert.doesNotMatch(draft, /REVIEW_ONLY_BACKGROUND/);
+  assert.match(draft, /counter_evidence:event-/);
+  const reviewResult = actual.state.observations.find(observation => observation.name === 'workflow__review')!.result as { evidenceRefs: string[] };
+  assert.ok(reviewResult.evidenceRefs.length >= 2);
+  for (const id of reviewResult.evidenceRefs) assert.ok(draft.includes(id));
+  assert.match(JSON.stringify(requests[6].messages), /BACKGROUND_ONLY_2025/);
+  const entries = actual.data.lines<any>('sessions/' + actual.result.runId + '.jsonl');
+  const handoffs = entries.filter(entry => entry.customType === 'cwatch.handoff_compact').map(entry => entry.data);
+  assert.deepEqual(handoffs.map(handoff => handoff.stage), ['review', 'draft']);
+  assert.ok(handoffs.every(handoff => handoff.charsAfter < handoff.charsBefore));
+  assert.ok(!entries.some(entry => entry.customType === 'cwatch.handoff_excerpt_request'));
+});
+
+check('integration', 'Investigation handoff deduplicates a provider retry and runs again after recheck', async () => {
+  const payloads = [{ ...fixture(), status: 'success_empty', signals: [], raw: 'Initial collection had no evidence.' }, fixture()];
+  const steps = full();
+  steps[1] = { calls: [{ name: 'mcp__official__op', args: {} }], text: 'Collection scratch notes: ' + 'a'.repeat(12_000) };
+  steps.splice(4, 0, call('mcp__official__op'), call('workflow__analyze'), call('workflow__review'));
+  let rejected = false;
+  const actual = await sessionCase(steps, {
+    client: new CountingClient([op()], async () => payloads.shift()!),
+    providerError: request => {
+      if (rejected || !request.tools?.length || !JSON.stringify(request.messages).includes('Call workflow__review now with the analyzed claims.')) return;
+      rejected = true;
+      return { status: 400, message: 'Prompt is too long', code: 'context_length_exceeded' };
+    },
+  });
+  assert.ok(actual.result.report, actual.result.error);
+  const entries = actual.data.lines<any>('sessions/' + actual.result.runId + '.jsonl');
+  const handoffs = entries.filter(entry => entry.customType === 'cwatch.handoff_compact').map(entry => entry.data);
+  assert.deepEqual(handoffs.map(handoff => handoff.stage), ['review', 'review', 'draft']);
+  assert.notEqual(handoffs[0].key, handoffs[1].key);
+  const retrySummary = entries.find(entry => entry.customType === 'cwatch.summary_request');
+  assert.equal(JSON.parse(retrySummary.data.context.messages[0].content).handoff?.stage, 'review');
+});
+
+check('integration', 'Investigation handoff batches query-aware tool excerpts under pressure and validates returned text', async () => {
+  const quotes = ['This capability was limited to enterprise accounts in the initial release.', 'The initial release did not include community accounts.'];
+  for (const outcome of ['valid', 'invented-quote', 'unknown-entry']) {
+    const valid = outcome === 'valid';
+    const payloads = [...quotes.map((quote, index) => ({
+      ...fixture(), signals: [], raw: '',
+      pages: [{ url: 'https://nodejs.org/en/blog/release/v24.0.0#scope-' + index, title: 'Scope', text: 'EXTRA_PAGE_BACKGROUND '.repeat(300) + quote, published_at: null, retrieved_at: fixture().signals[0].retrieved_at, truncated: false }],
+    })), fixture()];
+    const steps = full();
+    steps.splice(1, 2, ...[0, 1, 2].map(index => call('mcp__official__op', { index })),
+      { calls: [{ name: 'workflow__analyze', args: {} }], usage: { prompt_tokens: 101_000, completion_tokens: 20, total_tokens: 101_020 } });
+    const source = new CountingClient([{ ...op(), inputSchema: { type: 'object', properties: { index: { type: 'integer' } }, required: ['index'] } }], async () => payloads.shift()!);
+    const actual = await sessionCase(steps, {
+      client: source, runtime: { maxTokens: 300_000 },
+      handoffResponse: request => {
+        const input = JSON.parse(request.messages[1].content);
+        assert.equal(input.stage, 'review');
+        assert.ok(input.questions.some((question: string) => question.includes('contradicts')));
+        assert.equal(input.results.length, 2);
+        input.results.forEach((result: { text: string }, index: number) => assert.ok(result.text.includes(quotes[index])));
+        return JSON.stringify({ results: [
+          { entryId: input.results[0].entryId, excerpts: [quotes[0]] },
+          { entryId: outcome === 'unknown-entry' ? 'missing-entry-id' : input.results[1].entryId, excerpts: [outcome === 'invented-quote' ? 'Invented passage not present in the source.' : quotes[1]] },
+        ] });
+      },
+    });
+    assert.ok(actual.result.report, actual.result.error);
+    const handoffRequests = actual.requests.filter(request => String(request.messages[0]?.content).startsWith('Select verbatim evidence'));
+    assert.equal(handoffRequests.length, 1);
+    const beforeReview = actual.requests[actual.requests.indexOf(handoffRequests[0]) + 1];
+    const entries = actual.data.lines<any>('sessions/' + actual.result.runId + '.jsonl');
+    const views = entries.filter(entry => entry.customType === 'cwatch.tool_result_view');
+    assert.equal(views.filter(entry => entry.data.text.includes('Relevant verbatim excerpts')).length, valid ? 2 : 0);
+    assert.ok(!views.some(entry => entry.data.text.includes('Invented passage')));
+    if (valid) {
+      assert.match(JSON.stringify(beforeReview.messages), /Relevant verbatim excerpts/);
+      assert.doesNotMatch(JSON.stringify(beforeReview.messages), /EXTRA_PAGE_BACKGROUND/);
+    } else {
+      const fallback = entries.find(entry => entry.customType === 'cwatch.summary_request');
+      assert.equal(JSON.parse(fallback.data.context.messages[0].content).handoff.stage, 'review');
+    }
+  }
 });
 check('contract', 'Pi session with no tool budget can report partial progress without side effects', async () => {
   const actual = await sessionCase([call('mcp__official__op'), done], {
@@ -621,7 +791,7 @@ check('integration', 'Pi retries a reasoning-only truncation after a tool result
   assert.equal(actual.result.status, 'complete', actual.result.error);
   assert.equal(actual.source.calls.length, 1);
   assert.equal(actual.requests.length, 7);
-  assert.deepEqual(actual.requests[3].messages.slice(1), actual.requests[2].messages.slice(1));
+  assert.deepEqual(withoutStatusClock(actual.requests[3].messages.slice(1)), withoutStatusClock(actual.requests[2].messages.slice(1)));
   assert.match(actual.requests[3].messages[0].content, /previous attempt reached its output token limit/);
   assert.equal(actual.requests[3].reasoning_effort, undefined);
   assert.equal(actual.requests[3].max_tokens ?? actual.requests[3].max_completion_tokens, 4096);
@@ -639,7 +809,7 @@ check('contract', 'Pi retries truncated text once without sending partial text t
   assert.equal(actual.result.response, undefined);
   assert.deepEqual(actual.state.decisions, []);
   assert.equal(actual.requests.length, 2);
-  assert.deepEqual(actual.requests[1].messages.slice(1), actual.requests[0].messages.slice(1));
+  assert.deepEqual(withoutStatusClock(actual.requests[1].messages.slice(1)), withoutStatusClock(actual.requests[0].messages.slice(1)));
 });
 check('contract', 'Pi stops before retrying a truncated response that exhausted the token budget', async () => {
   const actual = await sessionCase([{ calls: [], finish: 'length', thinking: 'INCOMPLETE_REASONING' }], { runtime: { maxTokens: 120 } });

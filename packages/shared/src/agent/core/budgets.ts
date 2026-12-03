@@ -8,12 +8,13 @@ export const DEFAULT_LIMITS = {
   timeoutMs: 300_000, modelTimeoutMs: 90_000, toolTimeoutMs: 45_000,
 } as const;
 const completionTools = new Set(['workflow__analyze', 'workflow__submit_analysis', 'workflow__review', 'workflow__draft']);
-export const isCompletionTool = (name: string): boolean => completionTools.has(name);
+export const isCompletionTool = (name: string, snapshot?: ToolBudgetSnapshot): boolean =>
+  completionTools.has(name) || (snapshot?.requiredReviewSkill === true && name === 'session__load_skill');
 const countFor = (counts: Record<string, number> | undefined, name: string) =>
   counts && Object.hasOwn(counts, name) ? counts[name] : 0;
 
 export function remainingToolBudget(snapshot: ToolBudgetSnapshot, name: string) {
-  const reserve = isCompletionTool(name) ? 0 : snapshot.reservedForCompletion ?? 0;
+  const reserve = isCompletionTool(name, snapshot) ? 0 : snapshot.reservedForCompletion ?? 0;
   return {
     sameTool: Math.max(0, snapshot.maxSameToolCalls - countFor(snapshot.callsByTool, name)),
     available: Math.max(0, snapshot.maxToolCalls - snapshot.toolCalls - reserve),

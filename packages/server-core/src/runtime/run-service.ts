@@ -264,7 +264,7 @@ export class RunService {
     if(custom.some(c=>configs.some(config=>config.slug===c.slug)))throw Error('mcp_source_slug_collision');
     if(input.mode==='replay'&&custom.length)throw Error('custom_mcp_requires_live_mode');
     for(const slug of task.allowedSources)if(!configs.some(c=>c.slug===slug)&&!custom.some(c=>c.slug===slug))throw Error('source_not_configured:'+slug);
-    const userSkills=new SkillStore(this.root).select(input.skills);
+    const userSkills=new SkillStore(this.root).select(input.skills, false, isInvestigationTask(task) ? task.researchBrief?.focus : task.instruction);
     const model=this.options.modelFactory?.(input.mode,task,configs)??(input.mode==='live'
       ?PiModel.fromConfig(selectedModel??this.connections.resolveModel())
       :this.replayModel(task,configs));

@@ -166,6 +166,29 @@ check('contract','Workbench connections API manages providers, search, MCP and s
     assert.ok(bootstrapAfter.model.providers.some(p=>p.provider==='acme'&&p.modelIds.includes('acme-1')&&p.supportsReasoningEffort));
     assert.equal(JSON.stringify(bootstrapAfter).includes('secret-provider'),false);
 
+    const providerUpdate = { baseUrl: 'https://models.acme.example/v2/', modelIds: ['acme-2'], supportsReasoningEffort: false };
+    const updatePath = '/api/extensions/providers/acme/update';
+    const modelChoice = { provider: 'acme', id: 'acme-2' };
+    assert.equal((await h.post(updatePath, providerUpdate, { 'X-Cwatch-Token': 'wrong' })).status, 403);
+    assert.equal((await h.post(updatePath, providerUpdate)).status, 200);
+    assert.equal(h.service.connections.resolveModel(modelChoice).apiKey, 'secret-provider');
+    assert.equal(h.service.connections.resolveModel(modelChoice).baseUrl, 'https://models.acme.example/v2');
+    assert.throws(() => h.service.connections.resolveModel({ ...modelChoice, id: 'acme-1' }), /所选模型未在本机配置/);
+
+    const invalidUpdate = await h.post(updatePath, { ...providerUpdate, baseUrl: 'http://models.acme.example/v2', apiKey: 'rejected-provider-key' });
+    assert.equal(invalidUpdate.status, 400);
+    assert.equal((await invalidUpdate.text()).includes('rejected-provider-key'), false);
+    assert.equal(h.service.connections.resolveModel(modelChoice).apiKey, 'secret-provider');
+    const rotated = await h.post(updatePath, { ...providerUpdate, apiKey: 'rotated-provider-key' });
+    assert.equal(rotated.status, 200);
+    assert.doesNotMatch(await rotated.text(), /secret-provider|rotated-provider-key/);
+    assert.equal(h.service.connections.resolveModel(modelChoice).apiKey, 'rotated-provider-key');
+    const editedBootstrap = await (await fetch(h.origin + '/api/bootstrap')).text();
+    assert.doesNotMatch(editedBootstrap, /apiKey|secret-provider|rotated-provider-key/);
+    assert.deepEqual((JSON.parse(editedBootstrap) as WorkbenchBootstrap).model.providers.find(p => p.provider === 'acme'), {
+      provider: 'acme', baseUrl: 'https://models.acme.example/v2', modelIds: ['acme-2'], supportsReasoningEffort: false,
+    });
+
     const savedSearch=await h.post('/api/extensions/search',{url:'https://api.tavily.com/search',protocol:'rest',token:'secret-search',fetchUrl:'https://api.tavily.com/extract'});
     assert.equal(savedSearch.status,200);
     const searchExt=await savedSearch.json();
@@ -185,6 +208,8 @@ check('contract','Workbench connections API manages providers, search, MCP and s
     assert.equal(skillDetail.name,'web-skill');assert.match(skillDetail.body,/Follow checklist/);
 
     assert.equal((await h.post('/api/extensions/providers/acme/delete',{})).status,200);
+    assert.equal((await h.post(updatePath, providerUpdate)).status, 404);
+    assert.equal(h.service.connections.secrets().includes('rotated-provider-key'), false);
     assert.equal((await h.post('/api/extensions/search/delete',{})).status,200);
     assert.equal((await h.post('/api/extensions/mcp/docs/delete',{})).status,200);
     assert.equal((await h.post('/api/extensions/skills/web-skill/delete',{})).status,200);

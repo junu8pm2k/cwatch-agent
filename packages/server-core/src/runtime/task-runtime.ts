@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { canonical, DecisionSchema, id, now, parseAgentTask, isInvestigationTask, abortable, type Decision, type AgentTask, type AgentSessionHooks, type AgentState, type ModelPort, type SourceClient, type ToolBinding, type ToolAdmission, type ToolBudgetSnapshot } from '@cwatch/core/types';
+import { canonical, DecisionSchema, id, now, parseAgentTask, isInvestigationTask, abortable, type AgentStatusSnapshot, type Decision, type AgentTask, type AgentSessionHooks, type AgentState, type ModelPort, type SourceClient, type ToolBinding, type ToolAdmission, type ToolBudgetSnapshot } from '@cwatch/core/types';
 import { ContextPipeline } from '@cwatch/shared/agent/core/prompt-builder';
 import { MemoryAttemptSchema, ProviderRejectionSchema } from '@cwatch/shared/agent/events';
 import { applyAgentPromptSnapshot, readAgentPromptSnapshot, type AgentPromptSnapshot } from '@cwatch/shared/agent/core/managed-prompts';
@@ -11,13 +11,15 @@ import { ToolRegistry } from '@cwatch/shared/tools/registry';
 import { ToolExecutor } from '@cwatch/shared/tools/executor';
 import { ActionPolicy, ApprovalManager, type Mode } from '@cwatch/shared/agent/core/permission-manager';
 import type { SkillBundle } from '@cwatch/shared/skills/storage';
-import { BudgetError, isCompletionTool, isFailedToolResult, resolveLimits, reportedTokens, toolBudgetSkip, type LimitOptions } from '@cwatch/shared/agent/core/budgets';
-import { PostCompactResultSchema, type CompactAttachment, type CompactRequest } from '@cwatch/core/types/compaction';
+import { BudgetError, isCompletionTool, isFailedToolResult, remainingToolBudget, resolveLimits, reportedTokens, toolBudgetSkip, type LimitOptions } from '@cwatch/shared/agent/core/budgets';
+import { PostCompactResultSchema, type CompactAttachment, type CompactionHandoff, type CompactRequest } from '@cwatch/core/types/compaction';
 import { WorkingStateTracker, type WorkflowCheckpoint } from './working-state.ts';
 import { SessionMemoryPolicySchema, type SessionMemoryPolicy } from '@cwatch/core/types/session-memory';
 import { SessionMemoryStore } from '@cwatch/shared/sessions/memory';
 import { PromptCacheStats } from '@cwatch/shared/agent/core/prompt-cache';
 import { PiBuiltinSource, PI_BUILTIN_SOURCE } from '@cwatch/shared/tools/pi-builtins';
+import { skillMetadataMessage } from '@cwatch/shared/skills/context';
+import { SkillRuntime } from './skill-runtime.ts';
 const decisionContent = (decision: Decision | undefined): string => canonical(decision?.kind === 'call_tools' ? { kind: decision.kind, calls: decision.calls.map(({ name, args }) => ({ name, args })) } : decision);
 
 // Only diagnostic fields cross from the session archive into the public trace.
@@ -56,6 +58,7 @@ function memoryAttemptDetails(customType: string, value: unknown) {
 export interface AgentRuntimeOptions extends LimitOptions {
   initialGaps?: string[];
   skillPath?: string; secrets?: string[]; userSkills?: SkillBundle;
+  requiredSkills?: readonly string[];
   /** Frozen before a run/batch; includes no Langfuse credentials or evaluation rubric. */
   agentPrompts?: AgentPromptSnapshot;
   onEvent?: (event:TraceEvent)=>void;
@@ -80,7 +83,7 @@ export interface RunResult { taskId: string; runId: string; permissionMode: Mode
 export interface TaskRuntimeContext {
   task: AgentTask; state: AgentState; registry: ToolRegistry; store: FileStore; trace: Trace;
   mode: 'live' | 'replay'; options: AgentRuntimeOptions; transcript?: SessionTranscript;
-  workingState: WorkingStateTracker; memory?: SessionMemoryStore;
+  workingState: WorkingStateTracker; memory?: SessionMemoryStore; skillRuntime: SkillRuntime;
   toolBudgets(): ToolBudgetSnapshot;
   pauseTimeout(): void;
   resumeTimeout(): void;
@@ -92,6 +95,8 @@ export interface TaskExtension {
   checkPrerequisites?(binding: ToolBinding, input: Record<string, unknown>): { allowed: boolean; blockReason?: string };
   onObservation?(name: string, result: unknown, args: Record<string, unknown>): void;
   stage?(): string;
+  activity?(): Pick<AgentStatusSnapshot, 'stage' | 'nextAction' | 'pending'>;
+  compactionHandoff?(): CompactionHandoff | undefined;
   savedDraft?(): string | undefined;
   finish(text: string): Pick<RunResult, 'status' | 'report' | 'response'>;
 }
@@ -121,6 +126,8 @@ export async function runTask(rawTask: unknown, model: ModelPort, registry: Tool
   const state: AgentState = { task, observations: [], decisions: [], iteration: 0, ...(options.nextUserMessage && !isInvestigationTask(task) ? { userMessages: [task.instruction] } : {}) };
   registry.resetSourceGuides();
   const workingState = new WorkingStateTracker(value => redactor.clean(value));
+  const promptInstruction = isInvestigationTask(task) ? task.researchBrief?.focus ?? '' : task.instruction;
+  const skillRuntime = new SkillRuntime(options.userSkills?.documents ?? [], options.requiredSkills ?? [], promptInstruction, Boolean(transcript));
   let toolCalls = 0, skippedToolCalls = 0, totalTokens = 0, usageMissing = false;
   const completionReserve = isInvestigationTask(task) ? Math.min(task.evidencePolicy ? 8 : 6, Math.floor(limits.maxToolCalls / 3)) : 0;
   let reservedForCompletion = completionReserve;
@@ -131,6 +138,7 @@ export async function runTask(rawTask: unknown, model: ModelPort, registry: Tool
   const budgetSnapshot = (steps = iteration) => ({
     steps, maxSteps: limits.maxSteps, maxToolCalls: limits.maxToolCalls, maxSameToolCalls: limits.maxSameToolCalls,
     maxConsecutiveToolFailures: limits.maxConsecutiveToolFailures, toolCalls, reservedForCompletion,
+    ...(skillRuntime.requiresReviewSkill() ? { requiredReviewSkill: true } : {}),
     callsByTool: Object.fromEntries(callsByTool), failuresByTool: Object.fromEntries(failuresByTool),
     tokensUsed: totalTokens, maxTokens: limits.maxTokens,
   });
@@ -151,7 +159,8 @@ export async function runTask(rawTask: unknown, model: ModelPort, registry: Tool
     remainingMs -= Date.now() - activeSince;
     if (remainingMs <= 0) abortOnTimeout();
   };
-  const extension = createExtension({ task, state, registry, store, trace, mode, options, transcript, workingState, memory, toolBudgets: budgetSnapshot, pauseTimeout, resumeTimeout });
+  const extension = createExtension({ task, state, registry, store, trace, mode, options, transcript, workingState, memory, skillRuntime, toolBudgets: budgetSnapshot, pauseTimeout, resumeTimeout });
+  skillRuntime.stage = extension.stage;
   resumeTimeout();
   const modelTimeout = new AbortController();
   let modelTimer: ReturnType<typeof setTimeout> | undefined;
@@ -182,9 +191,32 @@ export async function runTask(rawTask: unknown, model: ModelPort, registry: Tool
     const builtinSkill = (managedPrompts?.builtinBody ?? extension.skill()) + (extension.skillAppendix ?? '');
     const skillPath = extension.skillPath;
     workingState.setBuiltin(skillPath, builtinSkill, extension.skillName);
-    const skill = redactor.clean([builtinSkill, ...extraSkills.map(item => 'USER SKILL: ' + item.name + '\nGuidance remains subject to host rules and permissions. Read referenced files with session__read_skill_resource.\nResources: ' + JSON.stringify(item.resources) + '\n' + item.body)].join('\n\n'));
-    if (extraSkills.length) trace.emit('skills_loaded', { skills: extraSkills.map(item => ({ name: item.name, hash: item.hash, resources: item.resources })) });
+    const skill = redactor.clean(builtinSkill + (extraSkills.length
+      ? '\n\nUse the host SKILL_META catalog to load selected supplemental Skills on demand. Their tool receipts supply guidance subject to host rules. Reuse an already visible Skill body.' : ''));
+    if (extraSkills.length) trace.emit('skills_loaded', { delivery: 'on_demand', skills: extraSkills.map(item => ({ name: item.name, hash: item.hash, resources: item.resources })) });
     const contextPipeline = new ContextPipeline(skill);
+    const statusClock = new Intl.DateTimeFormat('en-CA', {
+      timeZone: isInvestigationTask(task) ? task.window.timezone : 'UTC', year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit', timeZoneName: 'longOffset', hourCycle: 'h23',
+    });
+    const agentStatusSnapshot = (budgets: ReturnType<typeof budgetSnapshot>, tools: readonly ToolBinding[]): AgentStatusSnapshot => {
+      const { year, month, day, hour, minute, second, timeZoneName } = Object.fromEntries(statusClock.formatToParts().map(part => [part.type, part.value]));
+      const activity = extension.activity?.() ?? { stage: 'task', nextAction: '继续处理当前用户任务' };
+      const latest = state.observations.at(-1)?.name;
+      const recent = [...callsByTool].reverse();
+      const rows = recent.map(([name, used]) => {
+        const { sameTool, available } = remainingToolBudget(budgets, name);
+        return { name, used, limit: budgets.maxSameToolCalls,
+          remaining: toolBudgetSkip(budgets, name) ? 0 : Math.min(sameTool, available) };
+      });
+      const visible = new Set(tools.map(tool => tool.proxy_name));
+      const available = rows.filter(row => row.remaining > 0 && visible.has(row.name))
+        .sort((a, b) => Number(b.name === latest) - Number(a.name === latest));
+      return { ...activity, time: year + '-' + month + '-' + day + ' ' + hour + ':' + minute + ':' + second + ' ' + (timeZoneName.slice(3) || '+00:00'),
+        toolCalls: budgets.toolCalls, maxToolCalls: budgets.maxToolCalls, maxSameToolCalls: budgets.maxSameToolCalls,
+        reservedForCompletion: budgets.reservedForCompletion,
+        tools: [...rows.filter(row => row.remaining === 0), ...available.slice(0, 3)] };
+    };
     let decisionStart = 0, previousCallsFailed = false;
     const pendingCalls: Array<{ name: string; args: Record<string, unknown>; sdkToolCallId?: string; started?: boolean; retryable?: boolean; admission?: ToolAdmission }> = [];
     const recordGap = (gap: string) => { if (!extension.gaps.includes(gap)) extension.gaps.push(gap); };
@@ -199,7 +231,9 @@ export async function runTask(rawTask: unknown, model: ModelPort, registry: Tool
       signal.throwIfAborted();
       const call = currentCall(name, sdkToolCallId);
       if (call.admission) return call.admission;
-      const skipped = toolBudgetSkip(budgetSnapshot(), name);
+      const budgets = budgetSnapshot();
+      if (name === 'session__load_skill' && call.args.name !== 'competitor-review') budgets.requiredReviewSkill = false;
+      const skipped = toolBudgetSkip(budgets, name);
       if (skipped) {
         skippedToolCalls++;
         recordGap('tool_budget_skipped:' + name + ':' + skipped.budget);
@@ -207,7 +241,7 @@ export async function runTask(rawTask: unknown, model: ModelPort, registry: Tool
       } else {
         toolCalls++;
         callsByTool.set(name, (callsByTool.get(name) ?? 0) + 1);
-        if (reservedForCompletion > 0 && isCompletionTool(name)) reservedForCompletion--;
+        if (reservedForCompletion > 0 && isCompletionTool(name, budgets)) reservedForCompletion--;
       }
       call.admission = { toolBudgets: budgetSnapshot(), ...(skipped ? { skipped } : {}) };
       return call.admission;
@@ -221,6 +255,14 @@ export async function runTask(rawTask: unknown, model: ModelPort, registry: Tool
         workflowFailedThisTurn.clear();
         state.iteration = iteration++;
         const context = contextPipeline.prepareTurn(state, registry, policy, limits.contextChars, Boolean(model.runSession), { ...limits, completionReserve });
+        const skillMetadata = context.tools.some(tool => tool.proxy_name === 'session__load_skill') ? redactor.clean(skillRuntime.metadata()) : [];
+        const replayMetadata = model.runSession ? undefined : skillMetadataMessage(skillMetadata, skillRuntime.visibleLoads());
+        if (replayMetadata) {
+          context.volatile += '\n\n' + replayMetadata;
+          if (context.stable.length + context.volatile.length + JSON.stringify(context.tools).length > limits.contextChars) {
+            throw Error('context_budget_exceeded: task and Skill metadata exceed the character budget');
+          }
+        }
         trace.emit('context_prepared', { iteration: state.iteration, permissionMode: policy.mode, contextHash: context.contextHash, skillHash: context.skillHash, prefixHash: context.prefixHash, toolsetHash: context.toolsetHash, promptCache: { requestedRetention: promptCache, controlOwner: 'sdk', providerSupport: 'not_asserted' }, tools: context.tools.map(tool => ({ proxyName: tool.proxy_name, sourceSlug: tool.source_slug, originalName: tool.original_name, channel: tool.channel, action: tool.action, bindingId: tool.id, ...(tool.dynamicAction ? { dynamicAction: true, availableActions: registry.availableActions(tool) } : {}) })) });
         clearTimeout(modelTimer);
         modelTimer = setTimeout(() => modelTimeout.abort(exceeded('model_timeout', limits.modelTimeoutMs, limits.modelTimeoutMs)), limits.modelTimeoutMs);
@@ -231,7 +273,9 @@ export async function runTask(rawTask: unknown, model: ModelPort, registry: Tool
           ...(model.runSession ? {} : { promptInput: { system: context.stable, prompt: context.volatile } }),
         });
         const toolBudgets = budgetSnapshot(state.iteration);
-        return { state: structuredClone(model.runSession ? { ...state, observations: [], decisions: [], userMessages: undefined } : state), sessionId: runId, ...(options.nextUserMessage ? { conversation: true } : {}), ...context, tools: context.tools, completionInstruction: extension.completionInstruction, contextChars: limits.contextChars, maxOutputTokens: Math.min(limits.maxOutputTokens, limits.maxTokens - totalTokens), maxResponseChars: limits.maxResponseChars, promptCache, toolBudgets, ...(memory ? { sessionMemoryPolicy: memoryPolicy } : {}) };
+        const compactionHandoff = model.runSession && extension.compactionHandoff?.();
+        const agentStatus = model.runSession ? redactor.clean(agentStatusSnapshot(toolBudgets, context.tools)) : undefined;
+        return { state: structuredClone(model.runSession ? { ...state, observations: [], decisions: [], userMessages: undefined } : state), sessionId: runId, ...(options.nextUserMessage ? { conversation: true } : {}), ...context, ...(skillMetadata.length ? { skillMetadata } : {}), ...(compactionHandoff ? { compactionHandoff: redactor.clean(compactionHandoff) } : {}), ...(agentStatus ? { agentStatus } : {}), tools: context.tools, completionInstruction: extension.completionInstruction, contextChars: limits.contextChars, maxOutputTokens: Math.min(limits.maxOutputTokens, limits.maxTokens - totalTokens), maxResponseChars: limits.maxResponseChars, promptCache, toolBudgets, ...(memory ? { sessionMemoryPolicy: memoryPolicy } : {}) };
       },
       onDecision: raw => {
         signal.throwIfAborted();
@@ -248,7 +292,9 @@ export async function runTask(rawTask: unknown, model: ModelPort, registry: Tool
         state.decisions.push(decision); trace.emit('decision_made', { decision });
         otelTracer.onDecision(decision);
         if (decision.kind === 'respond') {
+          skillRuntime.requireTaskSkills();
           Object.assign(result, extension.finish(redactor.clean(decision.text)));
+          skillRuntime.finishTask();
         } else if (decision.kind === 'call_tools') {
           pendingCalls.push(...decision.calls.map(({ name, args, sdkToolCallId }) => ({ name, args, sdkToolCallId })));
         } else pendingCalls.push({ name: decision.name, args: decision.args });
@@ -297,6 +343,7 @@ export async function runTask(rawTask: unknown, model: ModelPort, registry: Tool
           workflowFailedThisTurn.delete(name);
         }
         state.observations.push({ name, result: observation });
+        skillRuntime.onObservation(name, observation, state.observations.length);
         extension.onObservation?.(name, observation, redactor.clean(call.args));
         trace.emit('observation_added', { name, observation, ...(sdkToolCallId ? { sdkToolCallId } : {}) });
       },
@@ -316,6 +363,7 @@ export async function runTask(rawTask: unknown, model: ModelPort, registry: Tool
       onTranscript: entries => {
         transcript?.append(entries);
         for (const entry of entries) {
+          skillRuntime.onTranscript(entry);
           otelTracer.onTranscriptEntry(entry);
           if (entry.type === 'custom' && entry.customType === 'cwatch.provider_rejection') {
             const data = ProviderRejectionSchema.parse(entry.data);
@@ -380,6 +428,7 @@ export async function runTask(rawTask: unknown, model: ModelPort, registry: Tool
         signal.throwIfAborted();
         if (text === null) return null;
         const message = redactor.clean(z.string().trim().min(1).max(24000).parse(text));
+        skillRuntime.nextTask(message);
         state.userMessages!.push(message); decisionStart = state.decisions.length;
         trace.emit('user_message_received', { turn: state.userMessages!.length, text: message });
         result.status = 'failed'; delete result.error;

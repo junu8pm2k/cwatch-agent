@@ -11,7 +11,7 @@ import { type SkillBundle } from '@cwatch/shared/skills/storage';
 export const ReadPlanSchema = z.object({ offset: z.number().int().safe().nonnegative().default(0), limit: z.number().int().min(1).max(4096).default(1024) }).strict();
 export interface WorkflowCheckpoint {
   plan?: Plan; submitted: boolean; analyzed: boolean; reviewed: boolean; drafted: boolean;
-  claims: Array<{ id: string }>; evidenceIds: string[]; report?: string; gaps: string[];
+  claims: Array<{ id: string }>; approvedClaimIds?: string[]; evidenceIds: string[]; report?: string; gaps: string[];
   review: { decision: string; issues: string[] };
   reworkCount?: number; reworkAvailable?: boolean;
   canReworkCollect?(): boolean;
@@ -116,7 +116,8 @@ export class WorkingStateTracker {
       planPath: plan?.path ?? null,
       plan: plan ? { integrity: 'verified', path: plan.path, hash: plan.hash, preview: plan.text.slice(0, 4000), previewTruncated: plan.text.length > 4000, reRead: { tool: 'workflow__read_plan', args: { offset: 0, limit: 1024 } } } : { integrity: 'not_saved' },
       planMode: { supported: false }, sourceProgress, nextAction,
-      claimIds: workflow?.claims.map(claim => claim.id), evidenceIds: workflow?.evidenceIds, reportPath: workflow?.report ?? null,
+      claimIds: workflow?.claims.map(claim => claim.id), approvedClaimIds: workflow?.approvedClaimIds,
+      evidenceIds: workflow?.evidenceIds, reportPath: workflow?.report ?? null,
       review: workflow?.review, gaps: workflow?.gaps,
       sourceStates: task.allowedSources.map(slug => ({ slug, known: registry.known(slug), active: registry.active(slug) })),
       toolResultRefs: transcript?.references() ?? [],
@@ -140,12 +141,12 @@ export class WorkingStateTracker {
     });
     const skillRows = [
       ...(this.builtin ? [{ ...this.builtin, contextInjected: true, resourceReads: 0 }] : []),
-      ...(userSkills?.documents ?? []).map(skill => ({ name: skill.name, hash: skill.hash, contextInjected: true, resourceReads: [...this.reads.values()].filter(read => read.kind === 'skill_resource' && read.skill === skill.name).length, resourcePathsRead: [...this.reads.values()].filter(read => read.kind === 'skill_resource' && read.skill === skill.name).map(read => read.path) })),
+      ...(userSkills?.documents ?? []).map(skill => ({ name: skill.name, hash: skill.hash, onDemand: true, resourceReads: [...this.reads.values()].filter(read => read.kind === 'skill_resource' && read.skill === skill.name).length, resourcePathsRead: [...this.reads.values()].filter(read => read.kind === 'skill_resource' && read.skill === skill.name).map(read => read.path) })),
     ];
     return [
       { name: workflow ? 'Current workflow state' : 'Current task state', content: JSON.stringify(snapshot) },
       { name: 'Recent resource reads', content: JSON.stringify({ scope: 'host_managed_resource_tools', totalReadOperations: this.sequence, olderResourcesOmitted: Math.max(0, this.reads.size - recent.length), reads: recent }) },
-      ...catalogAttachments('Loaded skills and resource usage', { invocationModel: 'host_injected_documents_and_explicit_resource_reads' }, skillRows),
+      ...catalogAttachments('Loaded skills and resource usage', { invocationModel: 'host_builtin_and_on_demand_skill_loading' }, skillRows),
       ...catalogAttachments('Current tool and MCP catalog', { discovery: 'eager', deferredLoadingSupported: false, descriptions: 'current_api_tool_definitions', catalogHash: hash(visibleTools) }, visibleTools.map(tool => ({ name: tool.proxy_name, source: tool.source_slug, channel: tool.channel, bindingId: tool.id, revision: tool.revision, action: tool.action, dynamicAction: tool.dynamicAction ?? false, descriptionHash: hash(tool.description), schemaHash: hash(tool.inputSchema) }))),
       { name: 'Source guide prerequisites', content: JSON.stringify({ guides: guideStates, rule: 'Reinjection does not mark an unread or changed guide as read. Use session__read_source_guide when required.' }) },
       { name: 'Execution and agent status', content: JSON.stringify({ agentProcess: this.process ?? { state: 'not_started' }, toolExecution: 'sequential', unresolvedExecutions: unresolved.map(record => ({ requestId: record.requestId, tool: record.toolBinding.proxy_name, state: record.state, executeCount: record.execute_count })), ...(input.budgets ? { budgets: { steps: input.budgets.steps + '/' + input.budgets.maxSteps, tools: input.budgets.toolCalls + '/' + input.budgets.maxToolCalls, sameToolCap: input.budgets.maxSameToolCalls, byTool: input.budgets.callsByTool, consecutiveFailureCap: input.budgets.maxConsecutiveToolFailures, failuresByTool: input.budgets.failuresByTool, reservedForCompletion: input.budgets.reservedForCompletion, ...(input.budgets.maxTokens ? { tokens: (input.budgets.tokensUsed ?? 0) + '/' + input.budgets.maxTokens } : {}) } } : {}), asyncAgents: { supported: false, running: [], unclaimedResults: [] }, automaticReplay: false }) },

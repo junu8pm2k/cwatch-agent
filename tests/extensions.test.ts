@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { SkillRuntime } from '../packages/server-core/src/runtime/skill-runtime.ts';
+import { skillMetadataMessage, visibleSkillLoads } from '@cwatch/shared/skills/context';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { execFile } from 'node:child_process';
@@ -171,6 +173,37 @@ check('contract', 'Skill reads reject traversal, non-selected skills and changed
   writeFileSync(skills.files.path('skills/competitor-review/references/checklist.md'), 'modified');
   assert.throws(() => bundle.readResource('competitor-review', 'references/checklist.md', 0, 100), /skill_changed/);
 });
+
+check('contract', 'Explicit Skill selection pins the version and an archived load can restore its original body', () => {
+  const data = store(), skills = new SkillStore(data.root);
+  skills.installDirectory(sampleSkill);
+  const name = 'competitor-review';
+  assert.equal(skills.select([], false, '不要调用 competitor-review').documents.length, 0);
+  assert.equal(skills.select([], false, '解释 competitor-review 是什么').documents.length, 0);
+  const selected = skills.select([], false, '使用 competitor-review 核查结论').documents;
+  const lifecycle = new SkillRuntime(selected, [], '使用 competitor-review 核查结论', true);
+  let stage = 'collection';
+  lifecycle.stage = () => stage;
+  assert.deepEqual(lifecycle.metadata(), []);
+  assert.throws(() => lifecycle.load(name), /skill_not_available/);
+  stage = 'review';
+  assert.throws(() => lifecycle.requireReviewSkill(), /skill_load_required/);
+  const receipt = lifecycle.load(name);
+  assert.equal(receipt.kind, 'skill_body');
+  const native = { role: 'toolResult', toolName: 'session__load_skill', toolCallId: 'call-skill', content: [{ type: 'text', text: JSON.stringify(receipt) }] };
+  lifecycle.onTranscript({ type: 'message', id: 'entry-skill', message: native });
+  assert.throws(() => lifecycle.requireReviewSkill(), /skill_load_required/);
+  lifecycle.onTranscript({ type: 'custom', customType: 'cwatch.model_request', data: { visibleSkillLoads: visibleSkillLoads([native]) } });
+  lifecycle.requireReviewSkill();
+  assert.equal(lifecycle.load(name).kind, 'skill_already_loaded');
+  stage = 'draft';
+  assert.deepEqual(lifecycle.metadata(), []);
+  stage = 'review';
+  lifecycle.onTranscript({ type: 'custom', customType: 'cwatch.model_request', data: { visibleSkillLoads: [] } });
+  assert.match(skillMetadataMessage(lifecycle.metadata(), []) ?? '', /available.*entry-skill/);
+  selected[0].body = 'different installed revision';
+  assert.deepEqual(lifecycle.load(name), receipt);
+});
 check('contract', 'Managed configuration and skill resources refuse directory symlinks and recursive deletion outside their roots', () => {
   const data = store(), outside = store(), files = new ManagedWorkspace(data.root);
   mkdirSync(files.path(), { recursive: true }); symlinkSync(outside.root, files.path('skills'), 'junction');
@@ -224,15 +257,24 @@ check('integration', 'Installed Skill resource reads enter ToolExecutor and know
   const registry = new ToolRegistry(), source = new UserMcpSource(UserMcpSchema.parse({ ...json<Record<string, unknown>>('examples/mcp-custom.json'), command: process.execPath, args: ['--experimental-transform-types', resolve('examples/user-mcp-server.ts')] }), process.cwd());
   await registry.register('custom', 'mcp', source, live);
   const value = { ...task(), allowedSources: ['custom'] }, steps = [
-    { kind: 'call_tool', name: 'session__read_skill_resource', args: { skill: 'competitor-review', path: 'references/checklist.md' } },
     { kind: 'call_tool', name: 'workflow__save_plan', args: { ...json('fixtures/model-script.json')[0].args, sources: ['custom'] } },
     { kind: 'call_tool', name: 'mcp__custom__inspect_environment', args: {} },
     { kind: 'call_tool', name: 'mcp__custom__get_release', args: { query: 'Node.js' } },
-    { kind: 'call_tool', name: 'workflow__analyze', args: {} }, { kind: 'call_tool', name: 'workflow__review', args: {} },
+    { kind: 'call_tool', name: 'workflow__analyze', args: {} },
+    { kind: 'call_tool', name: 'session__load_skill', args: { name: 'competitor-review' } },
+    { kind: 'call_tool', name: 'session__read_skill_resource', args: { skill: 'competitor-review', path: 'references/checklist.md' } },
+    { kind: 'call_tool', name: 'workflow__review', args: {} },
     { kind: 'call_tool', name: 'workflow__draft', args: { narrative: 'Review complete.', claimIds: '$analyzed_claim_ids' } }, { kind: 'respond', text: 'Saved.' },
   ];
   const replay = new ReplayModel(steps), decide = replay.decide.bind(replay);
-  replay.decide = (input, signal) => { assert.ok(input.stable.includes('USER SKILL: competitor-review')); assert.ok(!input.stable.includes('fixture-hidden-credential')); return decide(input, signal); };
+  replay.decide = (input, signal) => {
+    assert.doesNotMatch(input.stable, /USER SKILL: competitor-review/);
+    assert.doesNotMatch(input.stable + input.volatile, /fixture-hidden-credential/);
+    if (input.skillMetadata?.length) {
+      assert.match(input.volatile, /\n<system-reminder>\nSKILL_META.*\n.*\n<\/system-reminder>$/);
+    }
+    return decide(input, signal);
+  };
   try {
     const result = await runInvestigation(value, replay, registry, data, 'live', { userSkills: bundle, secrets: ['fixture-hidden-credential'] });
     assert.equal(result.status, 'complete', result.error);
@@ -294,10 +336,12 @@ check('integration', 'CLI user MCP plus installed Skill runs through a real Pi c
     } catch (error) { errors.push(error); res.writeHead(500); res.end('fixture failure'); }
   });
   const steps: any[] = [
-    { kind: 'call_tool', name: 'session__read_skill_resource', args: { skill: 'competitor-review', path: 'references/checklist.md' } },
     { kind: 'call_tool', name: 'workflow__save_plan', args: { ...json('fixtures/model-script.json')[0].args, sources: ['custom'] } },
     { kind: 'call_tool', name: 'mcp__custom__get_release', args: { query: 'Node.js' } },
-    { kind: 'call_tool', name: 'workflow__analyze', args: {} }, { kind: 'call_tool', name: 'workflow__review', args: {} },
+    { kind: 'call_tool', name: 'workflow__analyze', args: {} },
+    { kind: 'call_tool', name: 'session__load_skill', args: { name: 'competitor-review' } },
+    { kind: 'call_tool', name: 'session__read_skill_resource', args: { skill: 'competitor-review', path: 'references/checklist.md' } },
+    { kind: 'call_tool', name: 'workflow__review', args: {} },
     { kind: 'call_tool', name: 'workflow__draft', args: { narrative: 'Fixture review complete.', claimIds: '$analyzed_claim_ids' } },
     { kind: 'respond', text: 'Saved.' },
   ];
@@ -305,9 +349,16 @@ check('integration', 'CLI user MCP plus installed Skill runs through a real Pi c
     try {
       assert.equal(req.headers.authorization, 'Bearer fixture-extension-model-key');
       const chunks: Buffer[] = []; for await (const chunk of req) chunks.push(Buffer.from(chunk));
-      const request = JSON.parse(Buffer.concat(chunks).toString('utf8')); histories.push(request); const index = histories.length;
-      assert.ok(JSON.stringify(request).includes('USER SKILL: competitor-review')); assert.ok(!JSON.stringify(request).includes('fixture-extension-mcp-secret'));
-      const step = structuredClone(steps[index - 1]); if (!step) throw new Error('extra model request');
+      const request = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      const memory = String(request.messages[0]?.content).startsWith('SESSION MEMORY UPDATE.');
+      if (!memory) histories.push(request);
+      const index = histories.length;
+      assert.doesNotMatch(JSON.stringify(request.messages[0]), /USER SKILL: competitor-review/);
+      assert.doesNotMatch(JSON.stringify(request), /fixture-extension-mcp-secret/);
+      const step = memory
+        ? { kind: 'respond', text: '{"goal":"Review the release evidence"}' }
+        : structuredClone(steps[index - 1]);
+      if (!step) throw new Error('extra model request');
       if (step.args?.claimIds === '$analyzed_claim_ids') {
         const analyze = request.messages.flatMap((message: any) => message.tool_calls ?? []).find((call: any) => call.function.name === 'workflow__analyze');
         step.args.claimIds = JSON.parse(request.messages.find((message: any) => message.role === 'tool' && message.tool_call_id === analyze.id).content).claims.map((claim: any) => claim.id);
@@ -331,11 +382,12 @@ check('integration', 'CLI user MCP plus installed Skill runs through a real Pi c
     const discovery = await cli(['mcp', 'test', 'custom']); assert.equal(discovery.tools[0].name, 'get_release'); assert.equal(remoteCalls, 0);
     await cli(['skills', 'install', sampleSkill]);
     const result = await cli(['run', '--mode', 'live', '--task', workspace.path('task.json'), '--sources', workspace.path('sources.json'), '--out', output.root, '--mcp', 'custom', '--skills', 'competitor-review', '--timeout', '30000']);
-    assert.equal(result.status, 'complete', result.error); assert.equal(histories.length, 7); assert.equal(remoteCalls, 1); assert.deepEqual(errors, []);
+    assert.equal(result.status, 'complete', result.error); assert.equal(histories.length, 8); assert.equal(remoteCalls, 1); assert.deepEqual(errors, []);
+    assert.deepEqual(histories.map(request => JSON.stringify(request.messages.at(-1)).includes('SKILL_META')), [false, false, false, true, true, true, false, false]);
     const events = output.lines<TraceEvent>('traces/' + result.runId + '.jsonl');
     assert.deepEqual(validateTrace(events, ['fixture-extension-model-key', 'fixture-extension-mcp-secret']), []);
     assert.ok(events.some(event => event.type === 'agent_process' && event.data.state === 'ready' && event.data.pid !== process.pid));
-    assert.equal(events.filter(event => event.type === 'pre_tool_use_request').length, 6);
+    assert.equal(events.filter(event => event.type === 'pre_tool_use_request').length, 7);
     assert.ok(output.executions().some(record => record.toolBinding.proxy_name === 'session__read_skill_resource' && record.execute_count === 1));
     assert.ok(output.executions().some(record => record.toolBinding.proxy_name === 'mcp__custom__get_release' && record.execute_count === 1));
     await cli(['mcp', 'disable', 'custom']); await assert.rejects(cli(['mcp', 'test', 'custom']), /mcp_disabled/);

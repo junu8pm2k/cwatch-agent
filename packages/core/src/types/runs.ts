@@ -45,7 +45,7 @@ export type ReasoningEffort = typeof reasoningEfforts[number];
 export interface RunModelChoice { id: string; provider?: string; reasoningEffort?: ReasoningEffort }
 export interface TaskIntentInput { instruction: string; model?: RunModelChoice }
 export type TaskIntent = { kind: 'agent'; needsWeb: boolean } | { kind: 'investigation'; competitor: string | null; product: string | null };
-export interface ModelProviderSummary { provider: string; modelIds: string[]; supportsReasoningEffort: boolean }
+export interface ModelProviderSummary { provider: string; baseUrl: string; modelIds: string[]; supportsReasoningEffort: boolean }
 export interface WorkbenchModel {
   configured: boolean; provider: string; id: string; availableIds: string[];
   supportsReasoningEffort: boolean; providers: ModelProviderSummary[];

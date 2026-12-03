@@ -54,6 +54,8 @@ export const fetchExtensionsApi = (): Promise<WorkbenchExtensions> => api<Workbe
 export type ConnectionKind = 'providers' | 'search' | 'mcp' | 'skills';
 export const saveConnectionApi = (kind: ConnectionKind, data: Record<string, unknown>): Promise<WorkbenchExtensions> =>
   api<WorkbenchExtensions>('/api/extensions/' + kind, data);
+export const updateProviderApi = (provider: string, data: Record<string, unknown>): Promise<WorkbenchExtensions> =>
+  api<WorkbenchExtensions>(`/api/extensions/providers/${encodeURIComponent(provider)}/update`, data);
 export const deleteProviderApi = (provider: string): Promise<WorkbenchExtensions> =>
   api<WorkbenchExtensions>(`/api/extensions/providers/${encodeURIComponent(provider)}/delete`, {});
 export const deleteSearchApi = (): Promise<WorkbenchExtensions> =>

@@ -1,5 +1,12 @@
 import { z } from 'zod';
 
+export interface CompactionHandoff {
+  key: string;
+  stage: 'review' | 'draft';
+  questions: string[];
+  evidence: Array<{ id: string; snapshotHash: string; url: string; title: string; polarity: 'supports' | 'contradicts'; quote?: string }>;
+}
+
 const notes = z.array(z.string().min(1).max(2000)).max(64);
 /** A continuation record, not a conversational synopsis. Unknowns must be stated explicitly. */
 export const ContinuationSummarySchema = z.object({

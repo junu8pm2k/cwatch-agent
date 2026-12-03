@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
+import type { SkillRuntime } from './skill-runtime.ts';
+import type { CompactionHandoff } from '@cwatch/core/types/compaction';
 import { canonical, hash, PlanSchema, RetrievalSchema, SignalSchema, SourceAuthorshipSchema, timestamp, abortable, type AgentState, type CompetitorSignal, type CompetitorTask, type Plan, type RetrievalResult, type SourceClient, type ToolDefinition, type ToolExecutionContext, type ToolBudgetSnapshot } from '@cwatch/core/types';
 import { EvidenceStore, attribution, timeStatus, reviewClaims, renderReport, type Claim, type Comparison, type Review } from '@cwatch/shared/intelligence/evidence';
 import type { FileStore } from '@cwatch/shared/sessions/storage';
@@ -14,6 +16,15 @@ import type { RuntimeOptions } from './investigation.ts';
 import { InvestigationProgress, type Recheck } from './investigation-progress.ts';
 import { inspectFindings, reviewAnalysisSchema, submitAnalysisSchema, submitFindings, type Finding } from './investigation-analysis.ts';
 const empty = { type: 'object', properties: {}, additionalProperties: false };
+const stageActions = {
+  plan: { pending: '保存并提交本次调研计划', nextAction: '调用 workflow__save_plan' },
+  collection: { pending: '补齐已提交计划中的来源和证据', nextAction: '按计划继续采集，采集完成后调用 workflow__analyze' },
+  analysis: { pending: '为每个计划问题提交一条分析结论', nextAction: '调用 workflow__submit_analysis' },
+  review: { nextAction: '调用 workflow__review' },
+  review_recheck_available: { pending: '审核仍有待补证事项', nextAction: '按审核范围补证，或按现有审核结果调用 workflow__draft' },
+  draft: { pending: '依据审核结果保存报告草稿', nextAction: '调用 workflow__draft' },
+  draft_saved: { nextAction: '向用户交付已保存的草稿，说明仍存在的缺口' },
+};
 const savePlanInputSchema = PlanSchema.omit({ specifiedSources: true, sourceScope: true });
 const legacyPlanInputSchema = savePlanInputSchema.omit({ questions: true });
 const draftSchema = z.object({ narrative: z.string().min(1).max(12000), claimIds: z.array(z.string()) }).strict();
@@ -75,19 +86,63 @@ export class InvestigationWorkflow implements SourceClient {
   private findings?: Finding[];
   private reviewedAnalysis?: ReturnType<typeof inspectFindings>;
   private recheck?: Recheck;
-  constructor(readonly task: CompetitorTask, readonly state: AgentState, readonly registry: ToolRegistry, readonly store: FileStore, readonly trace: Trace, readonly mode: string, readonly options: RuntimeOptions, readonly transcript?: SessionTranscript, readonly workingState = new WorkingStateTracker(), readonly sessionMemory?: SessionMemoryStore, readonly toolBudgets: () => ToolBudgetSnapshot | undefined = () => undefined) {
-    this.sessionTools = new SessionTools(task, registry, store, trace.runId, options.userSkills, transcript, workingState, sessionMemory);
+  constructor(readonly task: CompetitorTask, readonly state: AgentState, readonly registry: ToolRegistry, readonly store: FileStore, readonly trace: Trace, readonly mode: string, readonly options: RuntimeOptions, readonly transcript?: SessionTranscript, readonly workingState = new WorkingStateTracker(), readonly sessionMemory?: SessionMemoryStore, readonly toolBudgets: () => ToolBudgetSnapshot | undefined = () => undefined, private readonly skillRuntime?: SkillRuntime) {
+    this.sessionTools = new SessionTools(task, registry, store, trace.runId, options.userSkills, transcript, workingState, sessionMemory, skillRuntime);
     this.facts = new EvidenceStore(store); this.before = structuredClone(this.facts.events()); this.gaps = [...(options.initialGaps ?? [])];
   }
   canReworkCollect(): boolean { return this.reworkUnlocked && !this.drafted && this.reworkCount < this.maxReworkRounds; }
   get reworkAvailable(): boolean { return this.canReworkCollect(); }
-  stage(): string {
+  get approvedClaimIds(): string[] | undefined { return this.reviewedAnalysis?.claimIds; }
+  stage(): keyof typeof stageActions {
     if (this.drafted) return 'draft_saved';
     if (!this.submitted) return 'plan';
     if (!this.analyzed) return 'collection';
     if (this.reworkUnlocked) return 'review_recheck_available';
     if (this.reviewed) return 'draft';
     return this.progress && !this.findings ? 'analysis' : 'review';
+  }
+  activity() {
+    const stage = this.stage();
+    if (this.progress && (stage === 'collection' || stage === 'review_recheck_available')) {
+      const pending = this.progress.errors(this.recheck);
+      if (!pending.length) return { stage, pending: '整理已采集的证据', nextAction: '调用 workflow__analyze' };
+      if (stage === 'collection') {
+        return { stage, pending: `完成 ${pending.length} 项尚未满足的采集条件`, nextAction: stageActions.collection.nextAction };
+      }
+    }
+    const activity = stageActions[stage];
+    const nextAction = stage === 'review' && this.skillRuntime?.requiresReviewSkill()
+      ? '审核 Skill 尚未加载时先调用 session__load_skill，再调用 workflow__review' : activity.nextAction;
+    const pending = stage === 'review'
+      ? (this.findings ? `核查 ${this.findings.length} 个已提交问题的结论和证据` : `核查 ${this.claims.length} 条已分析结论及其证据`)
+      : 'pending' in activity ? activity.pending : undefined;
+    return { stage, pending, nextAction };
+  }
+  compactionHandoff(): CompactionHandoff | undefined {
+    const stage = this.stage();
+    if (stage !== 'review' && stage !== 'draft') return undefined;
+    const findings = stage === 'draft' ? this.reviewedAnalysis?.findings : this.findings;
+    const approved = this.reviewedAnalysis && new Set(this.reviewedAnalysis.claimIds);
+    const claims = stage === 'draft' && approved ? this.claims.filter(claim => approved.has(claim.id)) : this.claims;
+    const evidenceIds = new Set(stage === 'review' ? this.evidenceIds : this.review.evidenceRefs);
+    for (const claim of claims) for (const id of claim.evidenceIds) evidenceIds.add(id);
+    const evidence = this.facts.evidence().filter(item => evidenceIds.has(item.id)).map(item => ({
+      id: item.id, snapshotHash: item.snapshotHash, url: item.signal.url, title: item.signal.content.title, polarity: item.signal.content.polarity,
+      ...(item.excerpt ? { quote: item.excerpt } : {}),
+    }));
+    const questions = [
+      stage === 'review'
+        ? 'Which material supports, contradicts or limits the findings, and what still needs verification?'
+        : 'What can be reported from the reviewed findings, including scope, caveats and traceable citations?',
+      ...(this.plan?.objective ? ['Investigation objective: ' + this.plan.objective] : []),
+      ...(this.task.researchBrief?.focus ? ['Research focus: ' + this.task.researchBrief.focus] : []),
+      ...(stage === 'draft' && this.task.researchBrief?.deliverable ? ['Deliverable: ' + this.task.researchBrief.deliverable] : []),
+      ...(this.plan?.questions?.map(question => question.question) ?? []),
+      ...claims.map(claim => claim.id + ' ' + claim.text),
+      ...(findings?.map(finding => finding.questionId + ' (' + finding.status + '): ' + finding.conclusion) ?? []),
+      ...(stage === 'draft' ? this.review.issues : this.gaps),
+    ];
+    return { key: hash([stage, this.reworkCount, findings, claims.map(claim => claim.id), stage === 'draft' ? this.review : null]), stage, questions, evidence };
   }
   guardCollection(tool: string, args: Record<string, unknown>): string | undefined { return this.progress?.guard(tool, args, this.recheck); }
   observeCollection(tool: string, result: unknown, args: Record<string, unknown>): void { this.progress?.observe(tool, result, args); }
@@ -364,6 +419,7 @@ export class InvestigationWorkflow implements SourceClient {
     if (name === 'review') {
       if (!this.analyzed) throw new Error('analysis_required');
       if (this.progress && (!this.findings || this.reviewed)) throw Error('analysis_submission_required_or_already_reviewed');
+      this.skillRuntime?.requireReviewSkill();
       // Reviewer has data only. No SourceClient, registry, executor or mutation callback is supplied.
       const linkedClaims = this.findings ? this.claims.filter(claim => this.findings!.some(finding => finding.claimIds.includes(claim.id))) : this.claims;
       this.review = reviewClaims(this.task, structuredClone(linkedClaims), this.facts.events(), this.facts.versions(), this.facts.evidence());

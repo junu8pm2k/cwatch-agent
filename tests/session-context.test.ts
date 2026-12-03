@@ -66,6 +66,29 @@ check('integration', 'Repeated compaction preserves full native transcript, exac
 
 const readPolicy: ToolResultPolicy = { canRead: true, microcompactTools: ['mcp__source__read'] };
 
+check('contract', 'Agent status pressure and outbound projection omit optional fields at the soft limit', async () => {
+  const h = await harness(undefined, 1_200);
+  h.context.setRequestState({ agentStatus: {
+    stage: 'review', time: '2026-12-03 14:32:00 +08:00', pending: 'CHECK_PENDING_OPTIONAL',
+    nextAction: 'workflow__review', toolCalls: 4, maxToolCalls: 8, maxSameToolCalls: 3, reservedForCompletion: 2,
+    tools: [{ name: 'web_search', used: 3, limit: 3, remaining: 0 }, { name: 'optional_tool', used: 1, limit: 3, remaining: 2 }],
+  } });
+  const base = h.view();
+  const roomy = h.context.requestContext(base, h.model, 4096);
+  assert.match(JSON.stringify(roomy.messages.at(-1)), /CHECK_PENDING_OPTIONAL/);
+  const close = { ...base, systemPrompt: 'x'.repeat(830) };
+  const condensed = h.context.requestContext(close, h.model, 4096);
+  const status = JSON.stringify(condensed.messages.at(-1));
+  assert.match(status, /当前阶段：review/);
+  assert.match(status, /web_search 已用 3\/3，剩余 0 次/);
+  assert.match(status, /下一步：workflow__review/);
+  assert.doesNotMatch(status, /CHECK_PENDING_OPTIONAL|optional_tool/);
+  assert.equal(h.context.pressure(close, h.model, 4096).chars, JSON.stringify(condensed).length);
+  const almostFull = { ...base, systemPrompt: 'x'.repeat(1_190 - JSON.stringify({ ...base, systemPrompt: '' }).length) };
+  assert.doesNotThrow(() => h.context.guard(almostFull));
+  assert.throws(() => h.context.requestContext(almostFull, h.model, 4096), /character budget/);
+});
+
 check('integration', 'Every compact summary carries a refreshed host transcript link and retrieves exact pre-compact assistant content', async () => {
   const h = await harness({ ...readPolicy, canReadTranscript: true });
   h.hooks.afterCompact = () => ({ attachments: [], hookResults: [], transcript: h.transcript.reference() });

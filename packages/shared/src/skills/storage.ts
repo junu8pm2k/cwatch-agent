@@ -6,6 +6,7 @@ import { join, resolve, sep } from 'node:path';
 import { parseDocument } from 'yaml';
 import { z } from 'zod';
 import { ManagedWorkspace } from "../workspaces/managed-workspace.ts";
+import { requestsSkill } from './context.ts';
 
 const slugSchema = z.string().max(64).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).refine(value => !/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(value), 'reserved skill name');
 const MAX_BYTES = 10_000_000, MAX_FILES = 512;
@@ -182,8 +183,9 @@ export class SkillStore {
       else this.files.write('skills/' + name + '/.cwatch-install.json', { ...manifest, enabled });
     });
   }
-  select(names: string[], includeDisabled = false): SkillBundle {
+  select(names: string[], includeDisabled = false, instruction = ''): SkillBundle {
     const selected = new Map<string, InstalledSkill>();
+    const requested = instruction ? this.list().filter(skill => skill.enabled && requestsSkill(instruction, skill.name)).map(skill => skill.name) : [];
     const read = (name: string, path: string): Buffer => {
       const manifest = selected.get(name); if (!manifest) throw new Error('skill_not_selected');
       const file = manifest.files.find(item => item.path === path); if (!file) throw new Error('skill_resource_not_installed');
@@ -191,7 +193,7 @@ export class SkillStore {
       if (data.length !== file.size || sha256(data) !== file.hash) throw new Error('skill_changed: reinstall to use modified files');
       return data;
     };
-    const documents = [...new Set(names)].map(name => {
+    const documents = [...new Set([...names, ...requested])].map(name => {
       const manifest = this.manifest(name); if (!manifest.enabled && !includeDisabled) throw new Error('skill_disabled:' + name);
       selected.set(name, manifest);
       const data = read(name, 'SKILL.md'), parsed = parseSkill(data.toString('utf8'));
