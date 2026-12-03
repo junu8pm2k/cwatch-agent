@@ -251,7 +251,7 @@ check('contract', 'Badcase bad-session-memory-output-limit-and-site-scope: valid
   // web_fetch tool description warns against http:// downgrade and repeating timed-out URLs
   const fetchDef = createWebToolDefinitions({ allowedDomains: ['bigmodel.cn'], urls: [] }).find(t => t.name === 'web_fetch')!;
   assert.match(fetchDef.description, /Only https:\/\/ URLs are permitted/);
-  assert.match(fetchDef.description, /do not retry the same URL or downgrade to http:\/\//);
+  assert.match(fetchDef.description, /do not re-fetch the same URL or downgrade to http:\/\//);
 });
 
 check('contract', 'Badcase bad-session-memory-output-limit-and-site-scope: Step-5 reasoning model gets 4096 initial, 6144 update, and 8192 retry memory budgets without chopping intact entries or compact digests on recovery', async () => {
