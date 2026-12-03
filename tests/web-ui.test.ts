@@ -660,7 +660,7 @@ check('integration','Web live research submits the chosen model, reasoning effor
     await h.page.getByRole('region', { name: '阶段结束依据' }).waitFor();
     const data=new FileStore(resolve(h.service.outputRoot,run.id)),events=data.lines<TraceEvent>('traces/'+run.traceRunId+'.jsonl');
     assert.ok(events.some(event=>event.type==='agent_process'&&event.data.state==='ready'));assert.ok(events.some(event=>event.type==='backend_started'&&event.data.backend==='test.web.fixture'));assert.deepEqual(validateTrace(events),[]);
-    assert.equal(provider.turns(),8);assert.deepEqual(provider.errors,[]);assert.deepEqual(h.errors,[]);
+    assert.equal(provider.turns(),7);assert.deepEqual(provider.errors,[]);assert.deepEqual(h.errors,[]);
   }finally{
     await h?.close();await provider.close();for(const key of Object.keys(variables)){if(before[key]===undefined)delete process.env[key];else process.env[key]=before[key];}
   }

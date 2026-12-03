@@ -42,7 +42,10 @@ for (const legacyHost of [false, true]) check('integration', legacyHost
     const actual = await runInvestigation(task(), model, registry, data, 'replay', { timeoutMs: 60_000 });
     assert.equal(actual.status, 'complete', actual.error); assert.equal(cursor, steps.length); assert.ok(requestedNames.every(names => names.includes('web_fetch') && !names.includes('bash')));
     assert.ok(requestPaths.every(path => path === '/v1/chat/completions'));
-    assert.equal(histories[1].filter(message => message.role === 'user').length, 1);
+    const userMessages = histories[1].filter(message => message.role === 'user');
+    const hostStatus = userMessages.filter(message => typeof message.content === 'string' && message.content.startsWith('<agent_status>'));
+    assert.equal(hostStatus.length, 1);
+    assert.equal(userMessages.length - hostStatus.length, 1);
     assert.equal(histories[1].find(message => message.role === 'tool').tool_call_id, 'fixture-call-1');
     assert.ok(histories[steps.length - 1].filter(message => message.role === 'tool').length >= steps.length - 1);
     assert.equal((model.usage as Record<string, unknown>).costSource, 'unavailable_for_custom_endpoint');
