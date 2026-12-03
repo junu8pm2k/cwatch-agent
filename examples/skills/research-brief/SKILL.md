@@ -1,9 +1,13 @@
 ---
 name: research-brief
 description: >-
-  Research a defined question or synthesize supplied source material into a concise brief with citations and explicit gaps.
-  Use when the user needs a source-backed comparison, factual overview, or research summary. Do not use for ordinary
-  coding, creative writing, text-only rewriting without fact checking, or the structured competitor-investigation workflow.
+  Use when the user wants a concise, source-backed brief answering a focused factual question. Synthesize findings
+  into a comparison, factual overview, or research summary using supplied documents or permitted research. Cite
+  supporting material and report meaningful gaps or disagreements. A brief may synthesize several findings from
+  a single supplied source. Use on follow-ups that add evidence or update the findings of an existing brief.
+  Do not use for a single-fact or link lookup, verbatim extraction, length or style edits without evidence work,
+  creative writing, coding, or questions about how this Skill works. Use competitor-review for a claim-by-claim
+  evidence verdict and competitor-investigation to start or continue the structured competitor workflow.
 ---
 
 # Research Brief

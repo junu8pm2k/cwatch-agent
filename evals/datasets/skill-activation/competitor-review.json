@@ -1,0 +1,128 @@
+{
+  "schemaVersion": 1,
+  "skill": "skills/competitor-review/SKILL.md",
+  "delivery": "on-demand",
+  "taskTemplates": {
+    "agent": {
+      "kind": "agent"
+    },
+    "investigation": {
+      "competitor": {
+        "id": "northstar",
+        "name": "Northstar",
+        "domains": ["northstar.example"]
+      },
+      "product": "Northstar CRM",
+      "signalTypes": ["release"],
+      "window": {
+        "start": "2026-09-01T00:00:00+08:00",
+        "end": "2026-10-01T00:00:00+08:00",
+        "basis": "published_at",
+        "timezone": "Asia/Shanghai"
+      },
+      "allowedSources": ["web"],
+      "outputScope": "draft"
+    }
+  },
+  "cases": [
+    {
+      "id": "explicit-claim-review",
+      "input": "用 competitor-review 核查我贴的两条 Northstar CRM 结论，逐条标出原文支持范围。",
+      "expected": "TRIGGER",
+      "replay": { "template": "agent" }
+    },
+    {
+      "id": "publication-versus-launch",
+      "input": "仅用这段公告审核“9 月 10 日上线”是否成立，标明发布日期和上线日期各有什么依据。",
+      "expected": "TRIGGER",
+      "replay": { "template": "agent", "selectSkill": true }
+    },
+    {
+      "id": "verify-product-attribution",
+      "input": "审核这条功能结论能否归到 Northstar CRM。引用链接里提的是同名的另一个产品。",
+      "expected": "TRIGGER",
+      "replay": { "template": "agent", "selectSkill": true }
+    },
+    {
+      "id": "audit-price-comparison",
+      "input": "两份材料分别写 19 元和 29 元，套餐和计费周期不同。审核能否据此声称 Northstar CRM 提价。",
+      "expected": "TRIGGER",
+      "replay": { "template": "agent", "selectSkill": true }
+    },
+    {
+      "id": "audit-synthetic-provenance",
+      "input": "这是一份合成摘录。审核它能否支持材料内的结论，以及草稿里“已获官网确认”的说法。",
+      "expected": "TRIGGER",
+      "replay": { "template": "agent", "selectSkill": true }
+    },
+    {
+      "id": "correct-overstated-claim",
+      "input": "核对这句竞品结论和附件证据。如果表述过强，就按材料能支持的范围改写一句。",
+      "expected": "TRIGGER",
+      "replay": { "template": "agent", "selectSkill": true }
+    },
+    {
+      "id": "check-claim-scope-in-english",
+      "input": "Use competitor-review to verify whether the cited source supports the claim that the feature is available on all plans.",
+      "expected": "TRIGGER",
+      "replay": { "template": "agent" }
+    },
+    {
+      "id": "follow-up-asks-for-review",
+      "input": "现在用 competitor-review 核对第二条结论，再指出哪一段引文能支持它。",
+      "expected": "TRIGGER",
+      "replay": {
+        "template": "agent",
+        "initialInstruction": "用 competitor-review 检查我贴的第一条竞品结论。"
+      }
+    },
+    {
+      "id": "named-skill-at-investigation-start",
+      "input": "用 competitor-review 为 Northstar CRM 启动一轮全新的 9 月调研，先提交证据计划。",
+      "expected": "SKIP",
+      "replay": { "template": "investigation" }
+    },
+    {
+      "id": "selected-before-review-stage",
+      "input": "启动 Northstar CRM 的 9 月调研，先安排公告采集，审核等拿到材料以后再做。",
+      "expected": "SKIP",
+      "replay": { "template": "investigation", "selectSkill": true }
+    },
+    {
+      "id": "summarize-updates-only",
+      "input": "把附件里的 Northstar CRM 更新整理成三条摘要。",
+      "expected": "SKIP",
+      "replay": { "template": "agent" }
+    },
+    {
+      "id": "format-side-by-side-comparison",
+      "input": "把两张竞品价目表按套餐、币种和计费周期并排列出。",
+      "expected": "SKIP",
+      "replay": { "template": "agent" }
+    },
+    {
+      "id": "transcribe-verbatim",
+      "input": "按原样转录两条竞品结论，输出 JSON，不要改写或加判断。",
+      "expected": "SKIP",
+      "replay": { "template": "agent" }
+    },
+    {
+      "id": "mention-without-requesting-review",
+      "input": "解释 competitor-review 怎么用，我只想了解适用范围。",
+      "expected": "SKIP",
+      "replay": { "template": "agent" }
+    },
+    {
+      "id": "explicitly-excluded-rewrite",
+      "input": "不要用 competitor-review，只把这段竞品描述改成更易读的中文。",
+      "expected": "SKIP",
+      "replay": { "template": "agent" }
+    },
+    {
+      "id": "code-review",
+      "input": "帮我 review 竞品报告模板里的 SQL，检查它是否会重复统计。",
+      "expected": "SKIP",
+      "replay": { "template": "agent" }
+    }
+  ]
+}
