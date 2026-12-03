@@ -9,6 +9,7 @@ import { providerRejectionReason, PROVIDER_REJECTION, ReactiveCompactCircuit } f
 import { type ProviderRejectionReason } from '../../events.ts';
 import { remainingToolBudget, reportedTokens, toolBudgetSkip } from '../../core/budgets.ts';
 import { STEP5_INITIAL_OUTPUT_TOKENS, usesStep5ReasoningEffort } from './stepfun.ts';
+import { loadSkillTool, visibleSkillLoads } from '../../../skills/context.ts';
 
 type Model = NonNullable<ReturnType<ModelRuntime['getModel']>>;
 const TRUNCATION_RETRY_INSTRUCTION = '\nThe previous attempt reached its output token limit. Use brief reasoning and emit only the next necessary tool action with concise arguments, or the complete answer if the task is ready. Preserve the task scope and all workflow requirements.';
@@ -92,6 +93,14 @@ export async function runPiSession(runtime: ModelRuntime, model: Model, input: M
     microcompactTools: tools.filter(binding => (binding.action === 'collect' && !binding.dynamicAction) || binding.source_slug === 'pi' && binding.action === 'analyze' || ['session__read_source_guide', 'session__read_skill_resource', 'session__read_tool_result', 'session__read_page_snapshot', 'workflow__read_plan', 'session__read_transcript', 'session__read_session_memory'].includes(binding.proxy_name)).map(binding => binding.proxy_name),
   });
   const contextManager = new PiContextManager(session.sessionManager, hooks, input.contextChars ?? 150_000, input.maxResponseChars ?? 32_000, resultPolicy(input.tools), input.sessionMemoryPolicy);
+  const setRequestState = (turn: ModelInput, revising = false) => {
+    const status = turn.agentStatus;
+    contextManager.setRequestState(revising
+      ? { agentStatus: status && { ...status, pending: undefined, nextAction: '按用户的长度要求修订答复' } }
+      : turn);
+  };
+  setRequestState(input);
+  let wireSkillLoads: string[] = [];
   const fail = (error: unknown) => { fatal ??= error; session.agent.abort(); };
   const abort = () => session.agent.abort();
   signal.addEventListener('abort', abort, { once: true });
@@ -163,10 +172,10 @@ export async function runPiSession(runtime: ModelRuntime, model: Model, input: M
     const step5 = usesStep5ReasoningEffort(selected);
     const requestOutputTokens = step5 && !retryingTruncatedResponse ? Math.min(outputTokens, STEP5_INITIAL_OUTPUT_TOKENS) : outputTokens;
     assertCompleteApiRounds(context.messages);
-    contextManager.guardWindow(context, selected, requestOutputTokens);
-    contextManager.markRequest(context);
+    const physicalContext = contextManager.requestContext(context, selected, requestOutputTokens);
+    wireSkillLoads = bindings.has(loadSkillTool) ? visibleSkillLoads(context.messages) : [];
     // The provider SDK retries before consuming a response stream, within the same host deadline.
-    return originalStream(selected, context, { ...options, maxRetries: providerMaxRetries, maxRetryDelayMs: 5000,
+    return originalStream(selected, physicalContext, { ...options, maxRetries: providerMaxRetries, maxRetryDelayMs: 5000,
       cacheRetention: input.promptCache ?? 'short', sessionId: input.sessionId ?? session.agent.sessionId,
       ...(retryingTruncatedResponse && step5
         ? { samplingParams: { ...options?.samplingParams, reasoning_effort: 'low' } } : {}),
@@ -180,6 +189,7 @@ export async function runPiSession(runtime: ModelRuntime, model: Model, input: M
       const transformed = originalPayload ? await originalPayload(payload, selected) : payload;
       guardContext(transformed ?? payload);
       await contextManager.archive('cwatch.model_request', { model: selected.id, payload: transformed ?? payload,
+        ...(wireSkillLoads.length ? { visibleSkillLoads: wireSkillLoads } : {}),
         promptCache: { requestedRetention: input.promptCache ?? 'short', controlOwner: 'sdk', providerApi: selected.api, providerSupport: 'not_asserted' } });
       return transformed;
     } catch (error) { fail(error); throw error; }
@@ -191,6 +201,7 @@ export async function runPiSession(runtime: ModelRuntime, model: Model, input: M
       if (fatal || signal.aborted || terminal || pendingRejection) return undefined;
       const next = await hooks.beforeModel();
       currentStable = next.stable;
+      setRequestState(next, revisingResponse);
       outputTokens = next.maxOutputTokens ?? 4096;
       if (next.toolBudgets) currentToolBudgets = structuredClone(next.toolBudgets);
       // New/replaced bindings are not silently granted within an existing session.
@@ -254,6 +265,7 @@ export async function runPiSession(runtime: ModelRuntime, model: Model, input: M
           }
           const next = await hooks.beforeModel();
           currentStable = next.stable;
+          setRequestState(next, revisingResponse);
           outputTokens = next.maxOutputTokens ?? 4096;
           if (next.toolBudgets) currentToolBudgets = structuredClone(next.toolBudgets);
           const permitted = resolveBindings(next.tools, revisingResponse);
@@ -290,6 +302,7 @@ export async function runPiSession(runtime: ModelRuntime, model: Model, input: M
         await contextManager.archive('cwatch.response_revision', { length: revisionLength, limit: responseCharacterLimit });
         const next = await hooks.beforeModel();
         currentStable = next.stable;
+        setRequestState(next, true);
         outputTokens = next.maxOutputTokens ?? 4096;
         session.setActiveToolsByName([]);
         contextManager.setToolResultPolicy(resultPolicy([]));
@@ -307,6 +320,7 @@ export async function runPiSession(runtime: ModelRuntime, model: Model, input: M
       if (!message.trim() || message.length > 24000) throw new Error('invalid_user_message');
       const next = await hooks.beforeModel();
       currentStable = next.stable; outputTokens = next.maxOutputTokens ?? 4096;
+      setRequestState(next);
       if (next.toolBudgets) currentToolBudgets = structuredClone(next.toolBudgets);
       const permitted = resolveBindings(next.tools, false);
       session.setActiveToolsByName(permitted.map(binding => binding.proxy_name));

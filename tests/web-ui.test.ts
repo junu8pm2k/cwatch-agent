@@ -846,6 +846,33 @@ check('integration','Web UI Connections adds provider via bottom-right plus butt
     assert.ok(savedModels.includes('deepseek-reasoner'));
     assert.equal(savedModels.includes('removed-model'),false);
 
+    const editProvider = h.page.getByRole('button', { name: '编辑供应商 deepseek', exact: true });
+    await editProvider.click();
+    await editor.getByRole('heading', { name: '编辑模型供应商' }).waitFor();
+    const providerUrl = editor.getByLabel('API 地址');
+    const providerKey = editor.getByLabel('API Key');
+    assert.equal(await providerUrl.inputValue(), 'https://api.deepseek.com/v1');
+    assert.equal(await providerKey.inputValue(), '');
+    assert.deepEqual(await modelIds.evaluateAll(inputs => inputs.map(input => (input as HTMLInputElement).value)), ['deepseek-chat', 'deepseek-reasoner']);
+    await providerUrl.fill('https://models.example.invalid/v2');
+    await editor.getByRole('button', { name: '移除此模型 ID', exact: true }).first().click();
+    await addModelId.click();
+    await modelIds.nth(1).fill('deepseek-updated');
+    await editor.getByRole('checkbox', { name: '此供应商支持低 / 中 / 高思考强度' }).uncheck();
+    await editor.getByRole('button', { name: '保存', exact: true }).click();
+    await h.page.getByText('deepseek-reasoner、deepseek-updated', { exact: true }).waitFor();
+    assert.equal(await h.page.locator('#task-model option').filter({ hasText: /^deepseek-chat$/ }).count(), 0);
+    const editedChoice = { provider: 'deepseek', id: 'deepseek-updated' };
+    assert.equal(h.service.connections.resolveModel(editedChoice).apiKey, 'sk-workbench-provider-secret');
+
+    await editProvider.click();
+    assert.equal(await providerUrl.inputValue(), 'https://models.example.invalid/v2');
+    assert.equal(await providerKey.inputValue(), '');
+    await providerKey.fill('sk-workbench-replacement-secret');
+    await editor.getByRole('button', { name: '保存', exact: true }).click();
+    await editor.waitFor({ state: 'hidden' });
+    assert.equal(h.service.connections.resolveModel(editedChoice).apiKey, 'sk-workbench-replacement-secret');
+
     // Configure search tool via pop modal
     await h.page.locator('[data-edit-connection="search"]').click();
     await editor.waitFor({state:'visible'});
@@ -900,8 +927,10 @@ check('integration','Web UI Connections adds provider via bottom-right plus butt
     await h.page.setViewportSize({width:1440,height:1080});
 
     // Cleanly remove added provider, search override, MCP and Skill
-    await h.page.locator('[data-delete-provider="deepseek"]').click();
-    await h.page.locator('[data-delete-provider="deepseek"]').waitFor({state:'detached'});
+    const deleteProvider = h.page.getByRole('button', { name: '删除供应商 deepseek', exact: true });
+    await deleteProvider.click();
+    await deleteProvider.waitFor({ state: 'detached' });
+    assert.equal(await h.page.locator('#task-model option').filter({ hasText: /^deepseek-updated$/ }).count(), 0);
     await h.page.locator('[data-delete-search]').click();
     await h.page.locator('[data-delete-search]').waitFor({state:'detached'});
     await h.page.locator('[data-delete-mcp="docs-reader"]').click();

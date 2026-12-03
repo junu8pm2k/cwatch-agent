@@ -1398,6 +1398,8 @@ $('connections-panel').addEventListener('click', event => {
   const target = event.target as HTMLElement;
   const add = target.closest<HTMLButtonElement>('[data-edit-connection]');
   if (add) { openConnectionEditor(add.dataset.editConnection!); return; }
+  const editProviderBtn = target.closest<HTMLButtonElement>('[data-edit-provider]');
+  if (editProviderBtn) { openConnectionEditor('providers', editProviderBtn.dataset.editProvider!); return; }
   if (target.closest('[data-ext-refresh]')) {
     void loadExtensions(true);
     return;

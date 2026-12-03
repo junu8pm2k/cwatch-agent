@@ -65,8 +65,15 @@ check('integration', 'Managed Agent prompts update Agent context, Skill resource
   try {
     const result = await runAgent({ kind: 'agent', taskId: 'prompt-variant-fixture', instruction: 'Synthetic test task', allowedSources: [] }, {
       decide: async input => {
-        inspected = true; assert.match(input.stable, /PROMPT_VARIANT_general-agent/); assert.match(input.stable, /PROMPT_VARIANT_competitor-review/);
+        assert.match(input.stable, /PROMPT_VARIANT_general-agent/);
+        assert.doesNotMatch(input.stable, /PROMPT_VARIANT_competitor-review/);
         assert(!input.stable.includes('PROMPT_VARIANT_competitor-investigation'));
+        if (!inspected) {
+          inspected = true;
+          assert.match(input.volatile, /SKILL_META/);
+          return { kind: 'call_tool', name: 'session__load_skill', args: { name: 'competitor-review' } };
+        }
+        assert.match(input.volatile, /PROMPT_VARIANT_competitor-review/);
         return { kind: 'respond', text: 'Synthetic integration test, not a real model evaluation.' };
       },
     }, registry, output, 'replay', { builtinTools: false, userSkills: selected, agentPrompts: pinned });

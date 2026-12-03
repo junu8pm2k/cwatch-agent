@@ -26,7 +26,7 @@ export function runInvestigation(rawTask: unknown, model: Parameters<typeof runT
         finally { context.resumeTimeout(); }
       },
     } : { ...options, ...context.options };
-    const workflow = new InvestigationWorkflow(task, context.state, registry, store, context.trace, mode, wrappedOptions, context.transcript, context.workingState, context.memory, context.toolBudgets);
+    const workflow = new InvestigationWorkflow(task, context.state, registry, store, context.trace, mode, wrappedOptions, context.transcript, context.workingState, context.memory, context.toolBudgets, context.skillRuntime);
     return { slug: 'workflow', channel: 'workflow', client: workflow, gaps: workflow.gaps, checkpoint: workflow,
       skill: () => loadInvestigationSkill(options.skillPath), skillPath: options.skillPath ?? 'skills/competitor-investigation/SKILL.md', skillName: 'competitor-investigation',
       ...(task.evidencePolicy ? { skillAppendix: trackedGuidance } : {}),
@@ -40,6 +40,8 @@ export function runInvestigation(rawTask: unknown, model: Parameters<typeof runT
       },
       onObservation: (name, result, args) => workflow.observeCollection(name, result, args),
       stage: () => workflow.stage(),
+      activity: () => workflow.activity(),
+      compactionHandoff: () => workflow.compactionHandoff(),
       ...(task.evidencePolicy ? { savedDraft: () => workflow.drafted ? workflow.report : undefined } : {}),
       finish: () => { if (!workflow.drafted) throw new Error('no_progress: response_before_verified_draft');
         return { status: workflow.gaps.length || workflow.review.decision !== 'accept' ? 'partial' : 'complete', report: workflow.report }; },

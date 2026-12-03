@@ -1,3 +1,4 @@
+import type { ModelProviderSummary } from '@cwatch/core/types/runs';
 import {
   deleteMcpApi,
   deleteProviderApi,
@@ -9,6 +10,7 @@ import {
   testMcpApi,
   toggleMcpApi,
   toggleSkillApi,
+  updateProviderApi,
   type ConnectionKind,
 } from './api.ts';
 import { renderMarkdown } from './markdown.ts';
@@ -35,26 +37,26 @@ const editorMeta: Record<ConnectionKind, { title: string; subtitle: string }> = 
 
 const maxProviderModelIds = 32;
 
-function providerModelIdField(required: boolean): string {
+function providerModelIdField(value = ''): string {
   return `<div class="provider-model-id-row">
-    <input name="modelIds" aria-label="模型 ID" maxlength="256" placeholder="例如 deepseek-chat" ${required ? 'required pattern=".*\\S.*"' : ''}>
-    ${required ? '' : '<button type="button" class="button ghost sm" aria-label="移除此模型 ID">移除</button>'}
+    <input name="modelIds" aria-label="模型 ID" value="${escapeHtml(value)}" maxlength="256" placeholder="例如 deepseek-chat" pattern=".*\\S.*">
+    <button type="button" class="button ghost sm" aria-label="移除此模型 ID">移除</button>
   </div>`;
 }
 
-function connectionFields(kind: ConnectionKind): string {
+function connectionFields(kind: ConnectionKind, provider?: ModelProviderSummary): string {
   if (kind === 'providers') return `
     <div class="field-row">
-      <label class="field"><span>供应商标识</span><input name="provider" required pattern="[a-z][a-z0-9\u005c-]{0,39}" placeholder="例如 deepseek"></label>
-      <label class="field"><span>API 地址</span><input name="baseUrl" type="url" required placeholder="https://api.deepseek.com/v1"></label>
+      <label class="field"><span>供应商标识</span><input name="provider" required pattern="[a-z][a-z0-9\u005c-]{0,39}" placeholder="例如 deepseek" value="${escapeHtml(provider?.provider ?? '')}" ${provider ? 'readonly' : ''}></label>
+      <label class="field"><span>API 地址</span><input name="baseUrl" type="url" required placeholder="https://api.deepseek.com/v1" value="${escapeHtml(provider?.baseUrl ?? '')}"></label>
     </div>
-    <label class="field"><span>API Key</span><input name="apiKey" type="password" autocomplete="off" required maxlength="4096" placeholder="sk-..."></label>
+    <label class="field"><span>API Key</span><input name="apiKey" type="password" autocomplete="new-password" maxlength="4096" ${provider ? 'placeholder="留空则保留当前 Key"' : 'required placeholder="sk-..."'}></label>
     <div class="field" role="group" aria-labelledby="provider-model-ids-label">
       <span id="provider-model-ids-label">模型 ID</span>
-      <div class="provider-model-id-list" data-provider-model-ids>${providerModelIdField(true)}</div>
+      <div class="provider-model-id-list" data-provider-model-ids>${(provider?.modelIds ?? ['']).map(providerModelIdField).join('')}</div>
       <button type="button" class="button secondary sm provider-model-id-add" data-add-model-id>添加模型 ID</button>
     </div>
-    <label class="option-chip"><input type="checkbox" name="reasoning"><span>此供应商支持低 / 中 / 高思考强度</span></label>
+    <label class="option-chip"><input type="checkbox" name="reasoning" ${provider?.supportsReasoningEffort ? 'checked' : ''}><span>此供应商支持低 / 中 / 高思考强度</span></label>
     <p class="field-note">凭据仅保存在本机 .cwatch 目录中，不会暴露给模型或写入 Trace。</p>`;
   if (kind === 'search') {
     const current = state.extensions?.search;
@@ -100,24 +102,39 @@ export function isSkillModalOpen(): boolean {
 function bindProviderModelIds(editor: HTMLElement): void {
   const list = editor.querySelector<HTMLElement>('[data-provider-model-ids]')!;
   const add = editor.querySelector<HTMLButtonElement>('[data-add-model-id]')!;
-  add.addEventListener('click', () => {
-    list.insertAdjacentHTML('beforeend', providerModelIdField(false));
-    const row = list.lastElementChild!;
+  const syncRows = () => {
     add.disabled = list.childElementCount >= maxProviderModelIds;
-    row.querySelector('input')!.focus();
-    row.querySelector('button')!.addEventListener('click', () => {
-      row.remove();
-      add.disabled = false;
-      add.focus();
-    });
+    for (const row of list.children) {
+      row.querySelector('input')!.required = row === list.firstElementChild;
+      row.querySelector('button')!.hidden = list.childElementCount === 1;
+    }
+  };
+  syncRows();
+  add.addEventListener('click', () => {
+    list.insertAdjacentHTML('beforeend', providerModelIdField());
+    syncRows();
+    list.lastElementChild!.querySelector('input')!.focus();
+  });
+  list.addEventListener('click', event => {
+    const button = (event.target as HTMLElement).closest('button');
+    if (!button || list.childElementCount < 2) return;
+    const row = button.parentElement!;
+    const next = row.nextElementSibling ?? row.previousElementSibling;
+    row.remove();
+    syncRows();
+    next?.querySelector('input')?.focus();
   });
 }
 
-export function openConnectionEditor(value: string): void {
+export function openConnectionEditor(value: string, providerId?: string): void {
   if (!Object.hasOwn(editorMeta, value)) return;
-  closeSkillModal(false);
   const kind = value as ConnectionKind;
-  const meta = editorMeta[kind];
+  const provider = kind === 'providers' && providerId
+    ? state.bootstrap?.model.providers.find(entry => entry.provider === providerId)
+    : undefined;
+  if (providerId && !provider) return;
+  closeSkillModal(false);
+  const meta = provider ? { title: '编辑模型供应商', subtitle: '修改连接地址、API Key 或模型列表。' } : editorMeta[kind];
   const editor = $('connection-editor');
   editor.innerHTML = `
     <div class="modal-head">
@@ -127,9 +144,9 @@ export function openConnectionEditor(value: string): void {
       </div>
       <button type="button" class="icon-close-btn" data-close-connection aria-label="关闭弹窗">×</button>
     </div>
-    <form class="ext-editor-form" data-kind="${kind}" aria-labelledby="connection-editor-title">
+    <form class="ext-editor-form" data-kind="${kind}" ${provider ? `data-provider="${escapeHtml(provider.provider)}"` : ''} aria-labelledby="connection-editor-title">
       <div class="modal-body ext-editor-body">
-        ${connectionFields(kind)}
+        ${connectionFields(kind, provider)}
         <p id="connection-editor-error" class="ext-editor-error" role="alert" hidden></p>
       </div>
       <div class="modal-foot">
@@ -142,9 +159,9 @@ export function openConnectionEditor(value: string): void {
     </form>`;
   $('connection-modal-backdrop').hidden = false;
   editor.hidden = false;
-  const firstInput = editor.querySelector<HTMLElement>('input:not([type=file]), textarea, select');
-  (firstInput ?? editor).focus();
   if (kind === 'providers') bindProviderModelIds(editor);
+  const firstInput = editor.querySelector<HTMLElement>('input:not([type=file], [readonly]), textarea, select');
+  (firstInput ?? editor).focus();
   if (kind === 'skills') {
     const fileInput = $<HTMLInputElement>('connection-skill-file');
     fileInput.addEventListener('change', async () => {
@@ -161,14 +178,20 @@ export function openConnectionEditor(value: string): void {
   }
 }
 
+function focusConnectionTrigger(form: HTMLFormElement): void {
+  const { kind, provider } = form.dataset;
+  const selector = provider ? `[data-edit-provider="${CSS.escape(provider)}"]` : `[data-edit-connection="${CSS.escape(kind!)}"]`;
+  document.querySelector<HTMLElement>(selector)?.focus();
+}
+
 export function closeConnectionEditor(restoreFocus = false): void {
   const editor = $('connection-editor');
   if (editor.hidden) return;
-  const kind = editor.querySelector('form')?.dataset.kind;
+  const form = editor.querySelector('form');
   editor.replaceChildren();
   editor.hidden = true;
   $('connection-modal-backdrop').hidden = true;
-  if (restoreFocus && kind) document.querySelector<HTMLElement>(`[data-edit-connection="${CSS.escape(kind)}"]`)?.focus();
+  if (restoreFocus && form) focusConnectionTrigger(form);
 }
 
 function showEditorError(error: unknown): void {
@@ -192,21 +215,23 @@ export async function saveConnection(form: HTMLFormElement, refresh: () => Promi
   const submit = form.querySelector<HTMLButtonElement>('button[type=submit]')!;
   if (submit.disabled) return;
   const kind = form.dataset.kind as ConnectionKind;
+  const provider = form.dataset.provider;
   const values = new FormData(form);
   const data: Record<string, unknown> = Object.fromEntries([...values].filter(([, value]) => typeof value === 'string' && value.trim()));
   if (kind === 'providers') {
     data.modelIds = values.getAll('modelIds').map(value => String(value).trim()).filter(Boolean);
     data.supportsReasoningEffort = values.has('reasoning');
     delete data.reasoning;
+    if (provider) delete data.provider;
   }
   submit.disabled = true;
   $('connection-editor-error').hidden = true;
   try {
-    state.extensions = await saveConnectionApi(kind, data);
+    state.extensions = await (provider ? updateProviderApi(provider, data) : saveConnectionApi(kind, data));
     if (form.isConnected) closeConnectionEditor();
     await refresh();
     renderExtensions();
-    document.querySelector<HTMLElement>(`[data-edit-connection="${kind}"]`)?.focus();
+    if (!isConnectionEditorOpen()) focusConnectionTrigger(form);
     announce('配置已保存。');
   } catch (error) {
     if (form.isConnected) showEditorError(error);
@@ -330,7 +355,7 @@ export async function handleDeleteProvider(provider: string, onRefreshBootstrap:
   try {
     state.extensions = await deleteProviderApi(provider);
     await onRefreshBootstrap();
-    announce(`模型供应商 ${provider} 已移除。`);
+    announce(`模型供应商 ${provider} 已删除。`);
   } catch (error) {
     alertError(error);
   } finally {
@@ -502,7 +527,10 @@ export function renderExtensions(): void {
                 <div class="ext-provider-head">
                   <strong>${escapeHtml(provider.provider)}</strong>
                   <span class="inline-chip">${provider.fromEnv ? '本机配置' : '网页添加'}</span>
-                  ${provider.fromEnv ? '' : `<button type="button" class="ghost-btn ext-inline-delete" data-delete-provider="${escapeHtml(provider.provider)}" aria-label="移除供应商 ${escapeHtml(provider.provider)}" ${deleting ? 'disabled' : ''}>移除</button>`}
+                  ${provider.fromEnv ? '' : `<div class="ext-provider-actions">
+                    <button type="button" class="ghost-btn" data-edit-provider="${escapeHtml(provider.provider)}" aria-label="编辑供应商 ${escapeHtml(provider.provider)}" ${deleting ? 'disabled' : ''}>编辑</button>
+                    <button type="button" class="ghost-btn ext-danger-btn" data-delete-provider="${escapeHtml(provider.provider)}" aria-label="删除供应商 ${escapeHtml(provider.provider)}" ${deleting ? 'disabled' : ''}>删除</button>
+                  </div>`}
                 </div>
                 <span class="ext-sub">${escapeHtml(provider.modelIds.join('、'))}</span>
               </li>`;

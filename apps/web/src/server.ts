@@ -103,11 +103,13 @@ export async function startWebServer(options: WebServerOptions) {
         if (path === '/api/extensions/mcp') { service.addMcp(await body(req)); return send(res, 201, service.extensions()); }
         if (path === '/api/extensions/skills') { service.addSkill(await body(req)); return send(res, 201, service.extensions()); }
       }
-      const providerMatch = /^\/api\/extensions\/providers\/([a-z][a-z0-9-]{0,39})\/delete$/.exec(path);
+      const providerMatch = /^\/api\/extensions\/providers\/([a-z][a-z0-9-]{0,39})\/(update|delete)$/.exec(path);
       if (providerMatch) {
         if (req.method !== 'POST') return send(res, 405, { error: 'method_not_allowed' });
-        await body(req);
-        service.connections.removeProvider(providerMatch[1]);
+        const [, provider, action] = providerMatch;
+        const input = await body(req);
+        if (action === 'update') service.connections.updateProvider(provider, input);
+        else service.connections.removeProvider(provider);
         return send(res, 200, service.extensions());
       }
       const skillMatch = /^\/api\/extensions\/skills\/([a-z0-9]+(?:-[a-z0-9]+)*)(?:\/(toggle|delete))?$/.exec(path);

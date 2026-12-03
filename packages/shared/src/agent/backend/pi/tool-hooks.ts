@@ -1,6 +1,7 @@
 import { type ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { type AgentSessionHooks, type ToolBinding } from "@cwatch/core/types";
 import type { PiBuiltinResult } from '../../../tools/pi-builtins.ts';
+import { loadSkillTool, SkillBodyReceipt } from '../../../skills/context.ts';
 
 export interface ToolHookContext { signal: AbortSignal; throwIfStopped(): void }
 export interface ProxyToolOptions { formatBudgetNotice?: (toolName: string) => string | undefined }
@@ -35,6 +36,10 @@ export function buildProxyTools(bindings: readonly ToolBinding[], hooks: AgentSe
         const payload = notice && basePayload && typeof basePayload === 'object' && !Array.isArray(basePayload)
           ? { ...(basePayload as Record<string, unknown>), _hostBudgetNotice: notice }
           : basePayload;
+        if (binding.proxy_name === loadSkillTool && SkillBodyReceipt.safeParse(observation).success) {
+          const { body: _body, ...details } = observation as Record<string, unknown>;
+          return { content: [{ type: 'text', text: JSON.stringify(payload) }], details };
+        }
         return { content: [{ type: 'text', text: JSON.stringify(payload) }], details: observation };
       },
     };

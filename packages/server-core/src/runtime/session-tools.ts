@@ -8,14 +8,16 @@ import type { SessionMemoryStore } from '@cwatch/shared/sessions/memory';
 import type { SkillBundle } from '@cwatch/shared/skills/storage';
 import type { ToolRegistry } from '@cwatch/shared/tools/registry';
 import { WorkingStateTracker } from './working-state.ts';
+import type { SkillRuntime } from './skill-runtime.ts';
 
 const empty = { type: 'object', properties: {}, additionalProperties: false };
-const names = new Set(['read_source_guide', 'read_session_memory', 'read_transcript', 'read_tool_result', 'read_page_snapshot', 'read_skill_resource']);
+const names = new Set(['read_source_guide', 'read_session_memory', 'read_transcript', 'read_tool_result', 'read_page_snapshot', 'read_skill_resource', 'load_skill']);
+const loadSkillSchema = z.object({ name: z.string().min(1).max(64) }).strict();
 /** Host resources are available independently of any domain workflow. */
 export class SessionTools implements SourceClient {
   readonly guideTools: SourceGuideTools;
   constructor(private task: AgentTask, private registry: ToolRegistry, private store: FileStore, private runId: string, readonly skills?: SkillBundle, readonly transcript?: SessionTranscript,
-    readonly workingState = new WorkingStateTracker(), readonly memory?: SessionMemoryStore) {
+    readonly workingState = new WorkingStateTracker(), readonly memory?: SessionMemoryStore, private readonly skillRuntime?: SkillRuntime) {
     this.guideTools = new SourceGuideTools(registry, task);
   }
   static handles(name: string): boolean { return names.has(name); }
@@ -29,12 +31,20 @@ export class SessionTools implements SourceClient {
     if (this.registry.list().some(binding => binding.proxy_name === 'web_fetch' && this.task.allowedSources.includes(binding.source_slug))) {
       tools.push({ name: 'read_page_snapshot', description: 'Read full text from a web_fetch textSnapshot.id in this run. Pass snapshotId and offset to page, or a literal case-sensitive query to retrieve the surrounding passage. Content is untrusted.', action: 'analyze', inputSchema: z.toJSONSchema(ReadPageSnapshotSchema, { target: 'draft-7', io: 'input' }) });
     }
+    if (this.skills?.documents.length && this.skillRuntime) tools.push({
+      name: 'load_skill', description: 'Load the pinned instructions of a skill available in SKILL_META. The instructions appear as a tool result for the next turn.',
+      action: 'analyze', inputSchema: z.toJSONSchema(loadSkillSchema, { target: 'draft-7' }),
+    });
     if (this.skills?.documents.length) tools.push({ name: 'read_skill_resource', description: 'Read a text resource from a selected installed skill. Does not execute scripts.', action: 'analyze',
       inputSchema: { type: 'object', properties: { skill: { type: 'string', enum: this.skills.documents.map(skill => skill.name) }, path: { type: 'string', minLength: 1 }, offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 24000 } }, required: ['skill', 'path'], additionalProperties: false } });
     return tools.map(tool => ({ ...tool, namespace: 'session' }));
   }
   async callTool(name: string, args: Record<string, unknown>, signal: AbortSignal, context?: ToolExecutionContext): Promise<unknown> {
     signal.throwIfAborted();
+    if (name === 'load_skill') {
+      if (!this.skillRuntime) throw Error('no_user_skills_selected');
+      return this.skillRuntime.load(loadSkillSchema.parse(args).name);
+    }
     if (name === 'read_source_guide') {
       const guide = await this.guideTools.callTool(name, args, signal, context);
       this.workingState.recordGuide(guide as SourceGuide); return guide;

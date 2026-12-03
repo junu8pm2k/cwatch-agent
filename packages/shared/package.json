@@ -52,6 +52,7 @@
     "./skills/index": "./src/skills/index.ts",
     "./skills": "./src/skills/index.ts",
     "./skills/storage": "./src/skills/storage.ts",
+    "./skills/context": "./src/skills/context.ts",
     "./sources/api-tools": "./src/sources/api-tools.ts",
     "./sources/api-http": "./src/sources/api-http.ts",
     "./sources/browser-config": "./src/sources/browser-config.ts",

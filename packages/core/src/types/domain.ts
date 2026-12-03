@@ -1,5 +1,5 @@
 import type { ToolCallHandshake } from './pre-tool-use.ts';
-import type { CompactRequest, PostCompactResult } from './compaction.ts';
+import type { CompactionHandoff, CompactRequest, PostCompactResult } from './compaction.ts';
 import type { SessionMemoryPolicy, SessionMemoryRequest, SessionMemoryState } from './session-memory.ts';
 import { z } from 'zod';
 import { createHash, randomUUID } from 'node:crypto';
@@ -110,6 +110,7 @@ export type Decision = { kind: 'call_tool'; name: string; args: Record<string, u
 export interface Observation { name: string; result: unknown }
 export interface AgentState { task: AgentTask; observations: Observation[]; decisions: Decision[]; iteration: number; userMessages?: string[] }
 export interface ToolBudgetSnapshot {
+  requiredReviewSkill?: boolean;
   steps?: number;
   maxSteps?: number;
   maxToolCalls: number;
@@ -133,7 +134,26 @@ export interface ToolAdmission {
   toolBudgets: ToolBudgetSnapshot;
   skipped?: ToolBudgetSkip;
 }
-export interface ModelInput { state: AgentState; stable: string; volatile: string; tools: ToolBinding[]; sessionId?: string; conversation?: boolean; completionInstruction?: string; contextChars?: number; maxOutputTokens?: number; maxResponseChars?: number; sessionMemoryPolicy?: SessionMemoryPolicy; promptCache?: 'none' | 'short'; toolBudgets?: ToolBudgetSnapshot }
+export interface SkillMetadata {
+  name: string;
+  description: string;
+  version: string;
+  phase: string;
+  required: boolean;
+  loadedRef?: { entryId: string; toolCallId: string };
+}
+export interface AgentStatusSnapshot {
+  stage: string;
+  time: string;
+  nextAction: string;
+  pending?: string;
+  toolCalls: number;
+  maxToolCalls: number;
+  maxSameToolCalls: number;
+  reservedForCompletion: number;
+  tools: Array<{ name: string; used: number; limit: number; remaining: number }>;
+}
+export interface ModelInput { state: AgentState; stable: string; volatile: string; tools: ToolBinding[]; skillMetadata?: SkillMetadata[]; compactionHandoff?: CompactionHandoff; agentStatus?: AgentStatusSnapshot; sessionId?: string; conversation?: boolean; completionInstruction?: string; contextChars?: number; maxOutputTokens?: number; maxResponseChars?: number; sessionMemoryPolicy?: SessionMemoryPolicy; promptCache?: 'none' | 'short'; toolBudgets?: ToolBudgetSnapshot }
 export interface ModelRequestAllowance { maxOutputTokens: number; maxTotalTokens?: number; timeoutMs?: number }
 export interface AgentSessionHooks {
   beforeModel(): ModelInput | Promise<ModelInput>;

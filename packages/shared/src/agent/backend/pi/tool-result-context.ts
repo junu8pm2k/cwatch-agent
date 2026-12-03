@@ -1,13 +1,17 @@
 import { sessionEntryToContextMessages, type SessionEntry, type SessionManager, type SessionMessageEntry } from '@earendil-works/pi-coding-agent';
 import { RetrievalSchema } from '@cwatch/core/types';
+import type { CompactionHandoff } from '@cwatch/core/types/compaction';
 import { z } from 'zod';
 import { readPageSnapshotTool } from '../../../sessions/page-snapshots.ts';
 import { COMPACT_ATTACHMENT, COMPACT_HOOK_RESULT, getCommittedContextEntries } from './compact-entries.ts';
+import { groupApiRounds } from './api-rounds.ts';
+import { loadSkillTool } from '../../../skills/context.ts';
 
 export const TOOL_RESULT_VIEW = 'cwatch.tool_result_view';
 const editSchema = z.object({ entryId: z.string(), toolCallId: z.string(), toolName: z.string(), mode: z.enum(['snip', 'microcompact']), originalChars: z.number().int().nonnegative(), text: z.string() }).strict();
 type Edit = z.infer<typeof editSchema>;
 type ToolMessage = Extract<SessionMessageEntry['message'], { role: 'toolResult' }>;
+type ResultEntry = SessionMessageEntry & { message: ToolMessage };
 const size = (value: unknown) => JSON.stringify(value).length;
 
 function editsFor(manager: SessionManager): Map<string, Edit> {
@@ -47,6 +51,13 @@ export function projectSessionEntries(manager: SessionManager, entries: SessionE
 }
 
 export interface ToolResultPolicy { canRead: boolean; canReadTranscript?: boolean; microcompactTools: readonly string[] }
+export interface HandoffToolResult {
+  entryId: string;
+  tool: string;
+  text: string;
+  evidence: CompactionHandoff['evidence'];
+  extract: boolean;
+}
 /** Only active views change. Originals are already acknowledged in the host transcript. */
 export class ToolResultGovernor {
   readonly maxResultChars: number;
@@ -55,9 +66,9 @@ export class ToolResultGovernor {
   }
   setPolicy(policy: ToolResultPolicy): void { this.policy = policy; }
   private results() {
-    return getCommittedContextEntries(this.manager).filter((entry): entry is SessionMessageEntry & { message: ToolMessage } => entry.type === 'message' && entry.message.role === 'toolResult');
+    return getCommittedContextEntries(this.manager).filter((entry): entry is ResultEntry => entry.type === 'message' && entry.message.role === 'toolResult');
   }
-  private createEdit(entry: SessionMessageEntry & { message: ToolMessage }, mode: Edit['mode']): Edit {
+  private createEdit(entry: ResultEntry, mode: Edit['mode']): Edit {
     const { message } = entry;
     return { entryId: entry.id, toolCallId: message.toolCallId, toolName: message.toolName, mode, originalChars: size(message), text: '' };
   }
@@ -79,6 +90,8 @@ export class ToolResultGovernor {
     }
     let changed = false;
     for (const entry of this.results()) {
+      // A loaded Skill is an instruction document. Preserve the whole receipt until a formal compact archives its round.
+      if (entry.message.toolName === loadSkillTool) continue;
       const old = previous.get(entry.id), current = old ? render(entry.message, old) : entry.message;
       if (size(current) <= this.maxResultChars) continue;
       const edit = this.createEdit(entry, 'snip'), reference = this.reference(edit, entry.message);
@@ -101,14 +114,77 @@ export class ToolResultGovernor {
     }
     return changed;
   }
-  microcompactNext(): boolean {
+  private canMicrocompact(message: ToolMessage, previous?: Edit, supersededReview = false): boolean {
+    const details = message.details as { status?: string; error?: unknown; isError?: boolean } | undefined;
+    return previous?.mode !== 'microcompact' && !message.isError && !details?.isError && !details?.error
+      && (!details?.status || ['ok', 'success', 'completed', 'success_with_data', 'success_empty'].includes(details.status))
+      && (supersededReview || this.policy.microcompactTools.includes(message.toolName));
+  }
+  handoffResults(handoff: CompactionHandoff): HandoffToolResult[] {
+    if (!this.policy.canRead) return [];
+    const previous = editsFor(this.manager);
+    const candidates: HandoffToolResult[] = [];
+    const evidenceBySnapshot = new Map<string, CompactionHandoff['evidence']>();
+    const evidenceUrls = new Set(handoff.evidence.map(item => item.url));
+    for (const item of handoff.evidence) {
+      const group = evidenceBySnapshot.get(item.snapshotHash);
+      if (group) group.push(item); else evidenceBySnapshot.set(item.snapshotHash, [item]);
+    }
+    const entries = getCommittedContextEntries(this.manager);
+    const keepFrom = groupApiRounds(entries).slice(-2)[0]?.startIndex ?? 0;
+    for (const entry of entries.slice(0, keepFrom)) {
+      if (entry.type !== 'message' || entry.message.role !== 'toolResult') continue;
+      const { id, message } = entry;
+      const old = previous.get(id);
+      const supersededReview = handoff.stage === 'draft' && message.toolName === 'workflow__review'
+        && (message.details as { reworkAvailable?: boolean } | undefined)?.reworkAvailable === true;
+      if (!this.canMicrocompact(message, old, supersededReview)) continue;
+      const result = RetrievalSchema.safeParse(message.details);
+      if (!result.success && !supersededReview && !(handoff.stage === 'draft' && message.toolName === 'session__read_tool_result')) continue;
+      const evidence = result.success && result.data.snapshot ? evidenceBySnapshot.get(result.data.snapshot.hash) ?? [] : [];
+      // A source with structured signals but no verified excerpts may contain decisive wording.
+      if (handoff.stage === 'review' && result.success && result.data.signals.length && (!evidence.length || evidence.some(item => !item.quote))) continue;
+      const extract = result.success && Boolean(result.data.searchResults?.length || result.data.pages?.length) && !evidence.length
+        && (handoff.stage === 'review' || result.data.pages?.some(page => evidenceUrls.has(page.url)) === true);
+      const text = extract && result.success
+        ? [...(result.data.pages ?? []).map(page => [page.url, page.title, page.text].join('\n')),
+          ...(result.data.searchResults ?? []).map(hit => [hit.url, hit.title, hit.snippet].join('\n'))].join('\n\n')
+        : '';
+      candidates.push({ entryId: id, tool: message.toolName, text, evidence, extract });
+    }
+    return candidates;
+  }
+  applyHandoff(results: HandoffToolResult[], excerpts = new Map<string, string[]>()): number {
+    if (!results.length) return 0;
+    const entries = new Map(this.results().map(entry => [entry.id, entry]));
+    const previous = editsFor(this.manager);
+    let count = 0;
+    for (const result of results) {
+      const entry = entries.get(result.entryId);
+      const old = previous.get(result.entryId);
+      if (!entry || entry.message.toolName !== result.tool || !this.canMicrocompact(entry.message, old, result.tool === 'workflow__review')) continue;
+      const edit = this.createEdit(entry, 'microcompact');
+      const selected = excerpts.get(result.entryId);
+      edit.text = [
+        this.reference(edit, entry.message),
+        ...(result.evidence.length ? ['Evidence: ' + JSON.stringify(result.evidence)] : []),
+        ...(selected?.length ? ['Relevant verbatim excerpts: ' + JSON.stringify(selected)] : []),
+      ].join('\n');
+      const compressed = size(render(entry.message, edit));
+      if (compressed > this.maxResultChars || compressed >= size(old ? render(entry.message, old) : withoutDetails(entry.message))) continue;
+      this.commit(edit); count++;
+    }
+    return count;
+  }
+  microcompactNext(protectedSnapshots?: ReadonlySet<string>, protectedEntries?: ReadonlySet<string>): boolean {
     if (!this.policy.canRead) return false;
     const previous = editsFor(this.manager);
     // Keep the two newest result messages verbatim (subject to the per-result cap).
     for (const entry of this.results().slice(0, -2)) {
       const old = previous.get(entry.id), message = entry.message;
-      const details = message.details as { status?: string; error?: unknown; isError?: boolean } | undefined;
-      if (old?.mode === 'microcompact' || message.isError || details?.isError || details?.error || (details?.status && !['ok', 'success', 'completed', 'success_with_data', 'success_empty'].includes(details.status)) || !this.policy.microcompactTools.includes(message.toolName)) continue;
+      if (!this.canMicrocompact(message, old) || protectedEntries?.has(entry.id)) continue;
+      const snapshot = (message.details as { snapshot?: { hash?: string } } | undefined)?.snapshot?.hash;
+      if (snapshot && protectedSnapshots?.has(snapshot)) continue;
       const edit = this.createEdit(entry, 'microcompact'); edit.text = this.reference(edit, message);
       if (size(render(message, edit)) >= size(old ? render(message, old) : message)) continue;
       this.commit(edit); return true;

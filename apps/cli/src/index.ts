@@ -74,7 +74,8 @@ async function main(): Promise<void> {
     task.allowedSources = [...new Set([...task.allowedSources, ...selectedNames])];
     const configured = custom.list();
     const userMcp = custom.select(task.allowedSources.filter(name => configured.some(server => server.slug === name)));
-    const userSkills = new SkillStore(workspace).select(option('skills', '').split(',').map(name => name.trim()).filter(Boolean));
+    const userSkills = new SkillStore(workspace).select(option('skills', '').split(',').map(name => name.trim()).filter(Boolean),
+      false, isInvestigationTask(task) ? task.researchBrief?.focus : task.instruction);
     const configs = readSourceConfigs(option('sources', 'examples/sources.json')).filter(config => task.allowedSources.includes(config.slug));
     if (userMcp.some(server => configs.some(config => config.slug === server.slug))) throw new Error('mcp_source_slug_collision');
     const mode = option('mode', 'replay'); if (mode !== 'live' && mode !== 'replay') throw new Error('mode must be replay or live');

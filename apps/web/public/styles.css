@@ -3034,12 +3034,13 @@ input.research-input {
   gap: 6px;
   flex-wrap: wrap;
 }
-.ext-inline-delete {
+.ext-provider-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   margin-left: auto;
   font-size: 12px;
-  color: var(--ink-3);
 }
-.ext-inline-delete:hover:not(:disabled),
 .ext-danger-btn:hover:not(:disabled) {
   color: var(--error);
   background: var(--error-soft);

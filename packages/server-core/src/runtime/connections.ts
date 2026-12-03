@@ -13,6 +13,7 @@ const providerSchema = z.object({
   modelIds: z.array(z.string().trim().min(1).max(256)).min(1).max(32),
   supportsReasoningEffort: z.boolean().default(false),
 }).strict();
+const providerUpdateSchema = providerSchema.omit({ provider: true }).partial({ apiKey: true });
 const searchSchema = z.object({
   url: endpoint, token: credential.optional(), protocol: z.enum(['auto', 'mcp', 'rest']).default('auto'),
   fetchUrl: endpoint.optional(), fetchToken: credential.optional(),
@@ -33,6 +34,11 @@ function providerModel(provider: z.infer<typeof providerSchema>, modelId: string
   return readModelConfig({ MODEL_PROVIDER: provider.provider, MODEL_ID: modelId, API_KEY: provider.apiKey, BASE_URL: provider.baseUrl });
 }
 
+function normalizeProvider(entry: z.infer<typeof providerSchema>) {
+  const config = providerModel(entry, entry.modelIds[0]);
+  return { ...entry, baseUrl: config.baseUrl!, modelIds: [...new Set(entry.modelIds)] };
+}
+
 export class WorkbenchConnections {
   private readonly files: ManagedWorkspace;
 
@@ -42,7 +48,7 @@ export class WorkbenchConnections {
 
   modelSummary(): WorkbenchModel {
     const legacy = environmentModel();
-    const providers = this.read().providers.map(({ provider, modelIds, supportsReasoningEffort }) => ({ provider, modelIds, supportsReasoningEffort }));
+    const providers = this.read().providers.map(({ provider, baseUrl, modelIds, supportsReasoningEffort }) => ({ provider, baseUrl, modelIds, supportsReasoningEffort }));
     return {
       configured: Boolean(legacy || providers.length), provider: legacy?.provider ?? '', id: legacy?.modelId ?? '',
       availableIds: legacy ? workbenchModelIds(legacy.modelId) : [],
@@ -66,16 +72,26 @@ export class WorkbenchConnections {
   }
 
   addProvider(raw: unknown): void {
-    const entry = providerSchema.parse(raw);
-    const config = providerModel(entry, entry.modelIds[0]);
+    const entry = normalizeProvider(providerSchema.parse(raw));
     this.files.locked(() => {
       const settings = this.read();
       if (settings.providers.some(item => item.provider === entry.provider) || environmentModel()?.provider === entry.provider) {
         throw Error('该供应商已存在，请使用不同标识。');
       }
-      this.files.write(file, schema.parse({ ...settings, providers: [...settings.providers, {
-        ...entry, baseUrl: config.baseUrl!, modelIds: [...new Set(entry.modelIds)],
-      }] }));
+      this.files.write(file, schema.parse({ ...settings, providers: [...settings.providers, entry] }));
+    });
+  }
+
+  updateProvider(rawProvider: string, raw: unknown): void {
+    const provider = providerId.parse(rawProvider);
+    const input = providerUpdateSchema.parse(raw);
+    this.files.locked(() => {
+      const settings = this.read();
+      const index = settings.providers.findIndex(item => item.provider === provider);
+      if (index === -1) throw Error('provider_not_found');
+      const apiKey = input.apiKey ?? settings.providers[index].apiKey;
+      settings.providers[index] = normalizeProvider({ ...input, provider, apiKey });
+      this.files.write(file, settings);
     });
   }
 

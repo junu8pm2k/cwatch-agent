@@ -110,7 +110,7 @@ description: >-
 
 正文说明任务目标、所需材料、执行流程、结果格式与必要约束；较长且条件性的检查表或示例放在 `references/`，由正文指出何时读取。不要把示例、可选检查或其他 Skill 的流程写成所有任务必须执行的步骤，也不要在 Skill 中声明工具已执行或授予权限。
 
-项目内置 Skill 为 `skills/general-agent/SKILL.md` 和 `skills/competitor-investigation/SKILL.md`，按任务类型由宿主选择。用户 Skill 仍通过 `--skills` 或工作台选择显式加载；描述中的适用条件不表示当前实现了新的自动路由机制。内置包会解析 YAML，只将正文注入提示；显式 `skillPath` 指向的旧普通 Markdown 仍可读取。
+项目内置 Skill 为 `skills/general-agent/SKILL.md` 和 `skills/competitor-investigation/SKILL.md`，按任务类型由宿主选择。额外 Skill 可通过 `--skills`、工作台选择或用户指令里的明确名称加入本次任务。内置包会解析 YAML 并注入正文，额外 Skill 的正文按需读取。显式 `skillPath` 指向的旧普通 Markdown 仍可读取。
 
 本地安装会复制到 `.cwatch/skills/<name>/`，保留引用文件、模板和脚本文件，并记录文件哈希；不会执行包内脚本或安装 npm/Python 依赖。已经安装的副本不会随示例目录编辑而自动更新。
 
@@ -157,6 +157,8 @@ Skill 元数据中的 alwaysAllow、requiredSources 等字段不会自动改变�
 - skills.ts：YAML、复制/GitHub 安装、清单、启停、选择与引用读取。
 - extension-cli.ts / cli.ts：用户管理及任务选择；不将管理能力暴露给模型。
 - runtime.ts：显式 Skill 注入、workflow 资源读取、结构化采集与原始材料分层。
-- Trace 的 skills_loaded 保存所选名称、哈希、资源路径；每次 MCP/Skill 工具调用仍关联主子进程请求、裁决和执行记录。
+- 内置主流程 Skill 进入系统提示词。额外选中的 Skill 在请求末尾的 `SKILL_META` 里列出，目录及加载说明用 `<system-reminder>…</system-reminder>` 包裹。正文在模型调用 `session__load_skill` 后进入工具回执。用户可用 `使用 skill-name` 或 `use skill-name` 指定已经安装并启用的 Skill。
+- Runtime 根据流程更新目录。正式调研的审核 Skill 在审核阶段进入目录，完成审核后移出。正文仍在当前上下文时，重复加载只返回引用。压缩后使用加载工具可以恢复本次运行所选版本的正文。
+- Trace 的 `skills_loaded` 保存本次选定的名称、哈希和资源路径。`delivery: on_demand` 表示正文通过工具读取。每次 MCP 或 Skill 工具调用仍关联请求、裁决和执行记录。
 
 SDK 的目录自动发现、默认编码工具和全局扩展仍关闭。测试在 tests/extensions.test.ts；合成模型协议测试、公开 GitHub 安装和真实规划模型验收分别记录，不将 fixture 数据描述成真实竞品事实。
