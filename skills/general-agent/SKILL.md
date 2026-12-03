@@ -1,10 +1,15 @@
 ---
 name: general-agent
 description: >-
-  Execute general user tasks and continue follow-up questions using the tools available in Cwatch.
-  Use for workspace inspection, coding, research, explanation, and other ordinary tasks in the generic Agent runtime.
-  Do not use as the procedure for a structured competitor investigation requiring entity attribution, a time window,
-  evidence review, and workflow-generated reports; use competitor-investigation in that runtime instead.
+  Default for general Cwatch tasks and follow-ups in a general Agent session. Use for workspace inspection,
+  coding, debugging, explanations, rewriting, quick research, and standalone summaries, comparisons, or reviews
+  of supplied material. These tasks still qualify if they mention a competitor, dates, evidence, or a specialist
+  Skill. Use for questions about or edits to the investigation workflow when the user only wants to understand
+  or change it. Do not use when the user asks to start or continue Cwatch's structured competitor investigation.
+  That includes planning a tracked investigation, collecting and reviewing evidence for a scoped competitor
+  and time window, generating its workflow draft, and follow-ups that revise or resume an active investigation.
+  Use competitor-investigation for those requests, including requests that explicitly start the workflow
+  with some required fields still missing.
 ---
 
 # General Agent

@@ -23,6 +23,23 @@ npm run eval:run
 - Agent 首轮模型请求返回供应商超时，且 Trace 确认没有工具请求或执行时，评测等待 10 秒后在新工作目录重试同一次试跑一次。报告保留首次超时的记录。再次超时会记录评测错误。
 - Judge 达到输出 token 上限且评估未完成时，可在同一超时预算内用更高上限重试一次。该重试复用同一次试跑的回答和 Trace。
 
+## Skill 触发评测
+
+```sh
+uv run --locked python evals/skill_activation.py
+uv run --locked python evals/skill_activation.py --dataset path/to/cases.json
+```
+
+默认使用 [general-agent 题集](datasets/skill-activation/general-agent.json)，共 24 个场景。测其他 Skill 时添加一个 JSON 文件并通过 `--dataset` 指定。题集使用 `schemaVersion: 1`，在 `skill` 填写相对仓库根目录的 `SKILL.md` 路径，每道题填写唯一的 `id`、场景 `input` 和预期结果 `expected`（`TRIGGER` 或 `SKIP`）。
+
+- 本地回放通过 `replay.template` 引用 `taskTemplates` 里的任务配置。通用任务可用 `initialInstruction` 设置首轮指令，再用 `input` 测追问。要验证缺少必填字段时的拒绝行为，用 `omit` 指定字段并设置 `expectRejected: true`。
+- `delivery: "builtin"` 检查默认 Skill 的正文注入。`delivery: "on-demand"` 检查扩展 Skill 的选择和正文回执。回放会在宿主公布该 Skill 时调用加载工具。场景可通过指令明确点名，或通过 `replay.selectSkill: true` 模拟用户手动选择。回放检查启动或通用会话续轮的加载行为。
+- `--skill <path>` 可覆盖题集指定的 Skill 文件。`--baseline <path>` 用相同题集比较同名 Skill 的旧版和新版。
+
+DeepEval `ExactMatchMetric` 汇总触发命中率、排除命中率和总体准确率。逐题报告默认写入 `artifacts/skill-activation/<题集文件名>/replay-report.json`，也可用 `--output` 指定。
+
+`--model` 测试模型仅凭 `description` 判断适用范围，题集可以省略回放字段。获准发给配置的 Judge 服务后，用 `uv run --locked --env-file .env python evals/skill_activation.py --dataset path/to/cases.json --model` 运行。结果写入同一题集目录的 `model-report.json`。
+
 ## 评分与通过条件
 
 | 维度 | 判定依据 |
