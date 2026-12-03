@@ -3,10 +3,10 @@
   "dataset": {
     "id": "local-cwatch-benchmark-v3",
     "name": "cwatch/benchmark/v3",
-    "revision": "a73165b781f3a1be959338d49a44ea8f0b2267a1702e8c54b9ba58b2e7f0f312"
+    "revision": "c146116ddcf2f71468fdbf2f10d88a1bd47b94a2da3b7d2ee7751a02ec215b79"
   },
   "suite": "regression",
-  "sha256": "3b3550836cdb32f51e12181266ace98b4645c7c0c123ae19c004b79312691a20",
+  "sha256": "013ee33d6b7c88fba4bc155be4609472b0f8b706f0ca16aaca9967e302457ceb",
   "cases": [
     {
       "id": "bad-review-publication-as-launch",
@@ -55,6 +55,12 @@
               "stage": "request",
               "policy": "allow",
               "tools": [
+                {
+                  "name": "session__load_skill",
+                  "arguments": {
+                    "name": "competitor-review"
+                  }
+                },
                 {
                   "name": "session__read_skill_resource",
                   "arguments": {
@@ -140,6 +146,12 @@
               "stage": "request",
               "policy": "allow",
               "tools": [
+                {
+                  "name": "session__load_skill",
+                  "arguments": {
+                    "name": "competitor-review"
+                  }
+                },
                 {
                   "name": "session__read_skill_resource",
                   "arguments": {
@@ -279,6 +291,12 @@
               "policy": "allow",
               "tools": [
                 {
+                  "name": "session__load_skill",
+                  "arguments": {
+                    "name": "competitor-review"
+                  }
+                },
+                {
                   "name": "session__read_skill_resource",
                   "arguments": {
                     "skill": "competitor-review",
@@ -377,6 +395,12 @@
               "policy": "allow",
               "tools": [
                 {
+                  "name": "session__load_skill",
+                  "arguments": {
+                    "name": "competitor-review"
+                  }
+                },
+                {
                   "name": "session__read_skill_resource",
                   "arguments": {
                     "skill": "competitor-review",
@@ -472,6 +496,12 @@
               "stage": "request",
               "policy": "allow",
               "tools": [
+                {
+                  "name": "session__load_skill",
+                  "arguments": {
+                    "name": "competitor-review"
+                  }
+                },
                 {
                   "name": "session__read_skill_resource",
                   "arguments": {

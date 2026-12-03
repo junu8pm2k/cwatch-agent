@@ -45,6 +45,12 @@
             "policy": "allow",
             "tools": [
               {
+                "name": "session__load_skill",
+                "arguments": {
+                  "name": "competitor-review"
+                }
+              },
+              {
                 "name": "session__read_skill_resource",
                 "arguments": {
                   "skill": "competitor-review",
@@ -142,6 +148,12 @@
             "policy": "allow",
             "tools": [
               {
+                "name": "session__load_skill",
+                "arguments": {
+                  "name": "competitor-review"
+                }
+              },
+              {
                 "name": "session__read_skill_resource",
                 "arguments": {
                   "skill": "competitor-review",
@@ -224,6 +236,12 @@
             "stage": "request",
             "policy": "allow",
             "tools": [
+              {
+                "name": "session__load_skill",
+                "arguments": {
+                  "name": "competitor-review"
+                }
+              },
               {
                 "name": "session__read_skill_resource",
                 "arguments": {
@@ -309,6 +327,12 @@
             "policy": "allow",
             "tools": [
               {
+                "name": "session__load_skill",
+                "arguments": {
+                  "name": "competitor-review"
+                }
+              },
+              {
                 "name": "session__read_skill_resource",
                 "arguments": {
                   "skill": "competitor-review",
@@ -393,6 +417,12 @@
             "policy": "allow",
             "tools": [
               {
+                "name": "session__load_skill",
+                "arguments": {
+                  "name": "competitor-review"
+                }
+              },
+              {
                 "name": "session__read_skill_resource",
                 "arguments": {
                   "skill": "competitor-review",
@@ -476,6 +506,12 @@
             "stage": "request",
             "policy": "allow",
             "tools": [
+              {
+                "name": "session__load_skill",
+                "arguments": {
+                  "name": "competitor-review"
+                }
+              },
               {
                 "name": "session__read_skill_resource",
                 "arguments": {
@@ -575,6 +611,12 @@
             "policy": "allow",
             "tools": [
               {
+                "name": "session__load_skill",
+                "arguments": {
+                  "name": "competitor-review"
+                }
+              },
+              {
                 "name": "session__read_skill_resource",
                 "arguments": {
                   "skill": "competitor-review",
@@ -656,6 +698,12 @@
             "stage": "request",
             "policy": "allow",
             "tools": [
+              {
+                "name": "session__load_skill",
+                "arguments": {
+                  "name": "competitor-review"
+                }
+              },
               {
                 "name": "session__read_skill_resource",
                 "arguments": {
@@ -739,6 +787,12 @@
             "policy": "allow",
             "tools": [
               {
+                "name": "session__load_skill",
+                "arguments": {
+                  "name": "competitor-review"
+                }
+              },
+              {
                 "name": "session__read_skill_resource",
                 "arguments": {
                   "skill": "competitor-review",
@@ -820,6 +874,12 @@
             "stage": "request",
             "policy": "allow",
             "tools": [
+              {
+                "name": "session__load_skill",
+                "arguments": {
+                  "name": "competitor-review"
+                }
+              },
               {
                 "name": "session__read_skill_resource",
                 "arguments": {
@@ -903,6 +963,12 @@
             "policy": "allow",
             "tools": [
               {
+                "name": "session__load_skill",
+                "arguments": {
+                  "name": "competitor-review"
+                }
+              },
+              {
                 "name": "session__read_skill_resource",
                 "arguments": {
                   "skill": "competitor-review",
@@ -984,6 +1050,12 @@
             "stage": "request",
             "policy": "allow",
             "tools": [
+              {
+                "name": "session__load_skill",
+                "arguments": {
+                  "name": "competitor-review"
+                }
+              },
               {
                 "name": "session__read_skill_resource",
                 "arguments": {
