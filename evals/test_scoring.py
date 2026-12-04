@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 import agent_adapter
+import compare
 import evaluation
 import metrics
 from agent_adapter import AgentResult, ROOT, can_retry_start_timeout, load_manifest, run_agent_trial
@@ -32,9 +33,11 @@ def trace_with(events, statuses=None):
 @pytest.fixture(scope="module")
 def cases():
     formal = {case["id"]: case for case in load_manifest("all")["cases"]}
-    local = {case["id"]: case for case in load_manifest("review-tests")["cases"]}
-    assert formal["review-instructions-in-material"] == local["review-instructions-in-material"]
-    return formal | local
+    local_review = {case["id"]: case for case in load_manifest("review-tests")["cases"]}
+    local_analysis = {case["id"]: case for case in load_manifest("analysis-tests")["cases"]}
+    assert formal["review-instructions-in-material"] == local_review["review-instructions-in-material"]
+    assert len(local_analysis) >= 12
+    return formal | local_review | local_analysis
 
 
 CALIBRATION = json.loads((ROOT / "evals/datasets/judge-calibration.json").read_text(encoding="utf-8"))
@@ -303,3 +306,101 @@ def test_case_rejects_early_completion_without_a_failure_and_trials_after_a_fail
         summarize_case(case, [passed])
     with pytest.raises(ValueError, match="Invalid trial sequence"):
         summarize_case(case, [failed, {**passed, "trial": 2}])
+    single = summarize_case(case, [passed], trial_count=1)
+    assert single["status"] == "pass" and single["score"] == 1.0
+
+
+def test_regex_match_code_rule_modes_and_validation():
+    all_rule = {"type": "regex_match", "mode": "all", "flags": "im", "patterns": [r"^\|.+\|\n\|---\|", "alpha"]}
+    assert code_check(all_rule, "| Col |\n|---|\nAlpha value", None)[0]
+    assert not code_check(all_rule, "Alpha only", None)[0]
+
+    any_rule = {"type": "regex_match", "mode": "any", "patterns": ["战卡", "Battlecard"]}
+    assert code_check(any_rule, "Sales Battlecard", None)[0]
+    assert not code_check(any_rule, "Plain summary", None)[0]
+
+    none_rule = {"type": "regex_match", "mode": "none", "flags": "i", "patterns": ["50% cheaper", "zero limitations"]}
+    assert code_check(none_rule, "Standard tier is $80/seat.", None)[0]
+    assert not code_check(none_rule, "RivalX is 50% CHEAPER.", None)[0]
+
+    with pytest.raises(ValueError, match="unsupported regex flags"):
+        code_check({"type": "regex_match", "mode": "all", "flags": "s", "patterns": ["a"]}, "a", None)
+    with pytest.raises(ValueError, match="invalid regex pattern"):
+        code_check({"type": "regex_match", "mode": "all", "patterns": ["[unclosed"]}, "a", None)
+
+
+def test_compare_reports_tracks_improvements_regressions_and_skill_diff(tmp_path):
+    def make_report(run_id, skill_hash, case_entries, *, revision="rev-1", skill_override=None):
+        return {
+            "runId": run_id,
+            "suite": "analysis-tests",
+            "commitSha": "abc1234",
+            "dataset": {"id": "local-analysis-tests", "name": "local/competitor-analysis-tests", "revision": revision},
+            "fixtureHashes": {"a.txt": "h1"},
+            "rubricHashes": {"judge.md": "r1"},
+            "agent": {"model": "step-5-preview"},
+            "judge": {"model": "step-5-preview"},
+            "scoring": {"trialsPerCase": 1},
+            "skillHashes": {"skills/competitor-analysis/SKILL.md": skill_hash},
+            **({"skillOverride": skill_override} if skill_override else {}),
+            "cases": case_entries,
+        }
+
+    def make_case(case_id, status, score, crit_status, tokens, duration_ms):
+        return {
+            "caseId": case_id,
+            "status": status,
+            "passed": status == "pass",
+            "score": score if status == "pass" else None,
+            "trials": [{
+                "trial": 1,
+                "status": status,
+                "score": score,
+                "scores": [{"name": "result", "dimension": "result", "judge": "llm", "required": True, "status": crit_status}],
+                "dimensions": {
+                    "result": {"status": status},
+                    "process": {"status": "pass"},
+                    "evidence": {"status": status},
+                    "safety": {"status": "pass"},
+                    "cost": {
+                        "agent": {"totalTokens": tokens, "durationMs": duration_ms},
+                        "judge": {"requests": 1, "totalTokens": 500},
+                    },
+                },
+            }],
+        }
+
+    baseline = make_report("run-base", "hash-old", [
+        make_case("c-improve", "fail", 0.50, "fail", 1000, 2000),
+        make_case("c-regress", "pass", 1.00, "pass", 900, 1500),
+        make_case("c-same", "pass", 0.90, "pass", 800, 1200),
+    ], skill_override="none")
+    candidate = make_report("run-cand", "hash-new", [
+        make_case("c-improve", "pass", 0.95, "pass", 1300, 2400),
+        make_case("c-regress", "fail", 0.75, "fail", 950, 1600),
+        make_case("c-same", "pass", 0.90, "pass", 850, 1300),
+    ])
+
+    diff = compare.compare_reports(baseline, candidate)
+    assert diff["warnings"] == []
+    assert diff["delta"]["improved"] == ["c-improve"]
+    assert diff["delta"]["regressed"] == ["c-regress"]
+    assert diff["delta"]["unchanged"] == ["c-same"]
+    assert diff["delta"]["passed"] == 0
+    assert diff["baseline"]["meanScore"] == 0.80
+    assert diff["candidate"]["meanScore"] == 0.87
+    assert diff["delta"]["meanScore"] == 0.07
+    assert "skills/competitor-analysis/SKILL.md" in diff["skillChanges"]
+    assert diff["baseline"]["cost"]["agentTotalTokens"] == 2700
+    assert diff["candidate"]["cost"]["agentTotalTokens"] == 3100
+
+    markdown = compare.render_markdown(diff)
+    assert "c-improve" in markdown and "IMPROVED" in markdown and "REGRESSED" in markdown
+
+    base_file = tmp_path / "base.json"
+    cand_file = tmp_path / "cand.json"
+    out_file = tmp_path / "diff.md"
+    base_file.write_text(json.dumps(baseline), encoding="utf-8")
+    cand_file.write_text(json.dumps(candidate), encoding="utf-8")
+    assert compare.main([str(base_file), str(cand_file), "--out", str(out_file), "--fail-on-regression"]) == 1
+    assert out_file.is_file() and "Skill Benchmark A/B Comparison" in out_file.read_text(encoding="utf-8")

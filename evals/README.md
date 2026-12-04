@@ -16,6 +16,8 @@ npm run eval:run
 
 - 常规运行默认选择 `smoke`（5 道题）。单独跑回归或运行全量时，分别设置 `BENCHMARK_SUITE=regression` 或 `BENCHMARK_SUITE=all`。
 - `npm run eval:run -- --review-tests [--case <case-id>]` 运行本地审阅题。
+- `npm run eval:run -- --analysis-tests [--case <case-id>] [--skill-dir <path|none>] [--trials <1-3>]` 运行本地竞品分析与简报题集（12 道合成材料题，涵盖定价/功能矩阵对齐、销售对战卡与传闻隔离、事实与推断分离、战略应对、研究简报冲突/缺口、直接与相邻竞品 SWOT、页面注入防御、负触发边界，以及跨文档隐藏矛盾/生效切点、跨季度时间窗口陷阱、隐性成本 TCO 核算与厂商基准打假 4 道高难题）。支持 `--skill-dir none`（无扩展 Skill 基线）或 `--skill-dir <候选目录>` 做 A/B 对照，以及 `--trials 1` 做快速本地迭代。
+- `npm run eval:compare -- <baseline-report.json> <candidate-report.json> [--out <file.md>] [--json] [--fail-on-regression]` 对比两次评测报告（通过率、逐题得分与状态变化、五维与 Code/LLM Judge 项差异、Token/耗时变化及 Skill 哈希差异）。
 - `npm run eval:docker` 使用一次性容器运行同一套正式题集。每次试跑都使用独立的进程和工作目录。
 - 本机和容器在配置 Langfuse 后上传 Trace 和评分。纯本地回归设置 `BENCHMARK_PUBLISH=0`。可用 `npm run eval:publish -- <run-id>` 重试上传，本地审阅题加 `--review-tests`。
 - PR 的 **DeepEval benchmark** 合并门禁使用 `npm run eval:ci` 运行 Smoke。报告和 JUnit 保存在 `artifacts/benchmark/<run-id>/`，本地审阅保存在 `artifacts/review-tests/<run-id>/`。

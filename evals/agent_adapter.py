@@ -27,6 +27,10 @@ def agent_command(command, *args, payload=None, timeout=30):
         "NODE_EXTRA_CA_CERTS",
     }
     env = {key: value for key, value in os.environ.items() if key.upper() in inherited}
+    for override_key in ("BENCHMARK_SKILL_OVERRIDE", "BENCHMARK_GENERAL_SKILL_OVERRIDE"):
+        override_val = os.getenv(override_key, "").strip()
+        if override_val:
+            env[override_key] = override_val
     if command == "run":
         api_key = os.getenv("BENCHMARK_AGENT_API_KEY", "").strip()
         if not api_key:
@@ -55,11 +59,17 @@ def run_agent(case, case_dir, fixture_hash):
     workspace_cache.mkdir(exist_ok=True)
     with TemporaryDirectory(prefix="bench-", dir=workspace_cache) as temp_dir:
         profile = {"profile": case["profile"]} if "profile" in case else {}
+        skill_override = os.getenv("BENCHMARK_SKILL_OVERRIDE", "").strip()
+        general_override = os.getenv("BENCHMARK_GENERAL_SKILL_OVERRIDE", "").strip()
+        overrides = {
+            **({"skillOverride": skill_override} if skill_override else {}),
+            **({"generalSkillOverride": general_override} if general_override else {}),
+        }
         result = agent_command(
             "run", timeout=CONFIG["limits"]["timeoutMs"] // 1000 + 20,
             payload={
                 "id": case["id"], "input": case["input"], "fixture": case["fixture"], "fixtureSha256": fixture_hash,
-                "workDir": temp_dir, "traceFile": str(case_dir / "trace.json"), **profile,
+                "workDir": temp_dir, "traceFile": str(case_dir / "trace.json"), **profile, **overrides,
             },
         )
         return AgentResult.model_validate_json(result)

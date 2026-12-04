@@ -22,6 +22,7 @@
     "eval:ci": "node --experimental-transform-types evals/benchmark.ts ci",
     "eval:check": "node --experimental-transform-types evals/benchmark.ts check",
     "eval:calibrate": "node --env-file-if-exists=.env --experimental-transform-types evals/benchmark.ts calibrate",
+    "eval:compare": "node --experimental-transform-types evals/benchmark.ts compare",
     "eval:docker": "node --env-file-if-exists=.env --use-env-proxy --experimental-transform-types evals/benchmark.ts docker",
     "eval:publish": "node --env-file-if-exists=.env --use-env-proxy --experimental-transform-types evals/benchmark.ts publish",
     "probe:sources": "node --use-env-proxy --experimental-transform-types scripts/probe.ts",

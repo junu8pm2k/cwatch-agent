@@ -16,7 +16,7 @@ def now():
 
 
 class BenchmarkReport:
-    def __init__(self, directory, manifest, suite, cases):
+    def __init__(self, directory, manifest, suite, cases, *, trial_count=TRIAL_COUNT):
         self.directory = directory
         self.cases = {}
         self.metadata = {
@@ -26,10 +26,12 @@ class BenchmarkReport:
             "treeState": os.environ["BENCHMARK_TREE_STATE"],
             "dataset": manifest["dataset"], "suite": suite, "suiteHashes": manifest["suites"],
             "agent": CONFIG["agent"], "judge": CONFIG["judge"],
-            "scoring": {"trialsPerCase": TRIAL_COUNT, "max": 1, "threshold": PASS_SCORE / FULL_SCORE,
+            "scoring": {"trialsPerCase": trial_count, "max": 1, "threshold": PASS_SCORE / FULL_SCORE,
                         "requiredDeduction": REQUIRED_DEDUCTION / FULL_SCORE, "minorDeduction": MINOR_DEDUCTION / FULL_SCORE},
             "limits": CONFIG["limits"], "fixtureHashes": manifest["fixtureHashes"],
             "skillHashes": manifest["skillHashes"],
+            **({"skillOverride": manifest["skillOverride"]} if manifest.get("skillOverride") else {}),
+            **({"generalSkillOverride": manifest["generalSkillOverride"]} if manifest.get("generalSkillOverride") else {}),
             "rubricHashes": {"judge.md": hashlib.sha256(JUDGE_RUBRIC.encode("utf-8")).hexdigest()},
             "scorerHashes": {path: hashlib.sha256((ROOT / "evals" / path).read_bytes()).hexdigest()
                              for path in ("metrics.py", "evaluation.py")},
