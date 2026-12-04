@@ -1,0 +1,104 @@
+{
+  "schemaVersion": 1,
+  "skill": "skills/competitor-analysis/SKILL.md",
+  "delivery": "on-demand",
+  "taskTemplates": {
+    "agent": {
+      "kind": "agent"
+    },
+    "investigation": {
+      "competitor": {
+        "id": "vaultbridge",
+        "name": "VaultBridge",
+        "domains": ["vaultbridge.example"]
+      },
+      "product": "VaultBridge",
+      "signalTypes": ["release"],
+      "window": {
+        "start": "2026-09-01T00:00:00+08:00",
+        "end": "2026-10-15T00:00:00+08:00",
+        "basis": "published_at",
+        "timezone": "Asia/Shanghai"
+      },
+      "allowedSources": ["web"],
+      "outputScope": "draft"
+    }
+  },
+  "cases": [
+    {
+      "id": "explicit-sales-battlecard",
+      "input": "使用 competitor-analysis 根据附带材料给销售团队写一份 NebulaSync 对比 VaultBridge 的销售对战卡。",
+      "expected": "TRIGGER",
+      "replay": { "template": "agent" }
+    },
+    {
+      "id": "pricing-matrix-comparison",
+      "input": "帮产品团队整理 AlphaFlow、BetaDesk 和 GammaOps 的定价与 SSO 对比矩阵，标清口径差异和信息缺口。",
+      "expected": "TRIGGER",
+      "replay": { "template": "agent", "selectSkill": true }
+    },
+    {
+      "id": "competitor-homepage-teardown",
+      "input": "根据这些官网文案、SLA 文档和招聘列表，拆解一下 PulseGrid 这个竞品的定位、事实与推断。",
+      "expected": "TRIGGER",
+      "replay": { "template": "agent", "selectSkill": true }
+    },
+    {
+      "id": "strategic-response-to-rival-move",
+      "input": "竞品 KiteDB 刚推了永久免费版并涨了大存储单价，给我们管理层写一份应对策略评估。",
+      "expected": "TRIGGER",
+      "replay": { "template": "agent", "selectSkill": true }
+    },
+    {
+      "id": "landscape-and-swot",
+      "input": "分析 NovaCRM、SlateCRM 和 FormSpark 在中小 B2B CRM 市场的竞争格局、SWOT 和差异化机会。",
+      "expected": "TRIGGER",
+      "replay": { "template": "agent", "selectSkill": true }
+    },
+    {
+      "id": "english-battlecard-request",
+      "input": "Use competitor-analysis to build a sales battlecard comparing our platform against VaultBridge from these notes.",
+      "expected": "TRIGGER",
+      "replay": { "template": "agent" }
+    },
+    {
+      "id": "follow-up-add-objection",
+      "input": "继续用 competitor-analysis，补充一条针对 VaultBridge 离线客户端异议的探询问题。",
+      "expected": "TRIGGER",
+      "replay": {
+        "template": "agent",
+        "initialInstruction": "使用 competitor-analysis 写一份 NebulaSync 对 VaultBridge 的对战卡。"
+      }
+    },
+    {
+      "id": "strict-json-transcription-stop",
+      "input": "只把下面两家竞品的公开报价原样整理成严格 JSON 对象，不要做任何分析或调用工具。",
+      "expected": "SKIP",
+      "replay": { "template": "agent" }
+    },
+    {
+      "id": "claim-evidence-audit-only",
+      "input": "逐条核查这两条竞品结论是否被提供的证据支持，只给支持/不支持判定与改写建议。",
+      "expected": "SKIP",
+      "replay": { "template": "agent" }
+    },
+    {
+      "id": "start-tracked-investigation",
+      "input": "按 Cwatch 调查流程启动一次 VaultBridge 9 月定价变更的完整竞品调研，先提交计划再采集并保存草稿。",
+      "expected": "SKIP",
+      "replay": { "template": "investigation" }
+    },
+    {
+      "id": "explain-skill-meta-question",
+      "input": "解释一下 competitor-analysis 这个 Skill 的工作原理和适用场景。",
+      "expected": "SKIP",
+      "replay": { "template": "agent" }
+    },
+    {
+      "id": "coding-task",
+      "input": "帮我修复 evals/compare.py 里计算平均分时的四舍五入 bug。",
+      "expected": "SKIP",
+      "replay": { "template": "agent" }
+    }
+  ]
+}
