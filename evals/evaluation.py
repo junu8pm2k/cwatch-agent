@@ -120,16 +120,16 @@ def score_trial(case, result, trace, *, launch_error=None, trace_error=None):
     return entry
 
 
-def summarize_case(case, trials):
-    if not 1 <= len(trials) <= TRIAL_COUNT or any(trial["status"] == "fail" for trial in trials[:-1]):
+def summarize_case(case, trials, *, trial_count=TRIAL_COUNT):
+    if not 1 <= len(trials) <= trial_count or any(trial["status"] == "fail" for trial in trials[:-1]):
         raise ValueError(f"Invalid trial sequence for {case['id']}.")
     status = aggregate([trial["status"] for trial in trials])
-    if status != "fail" and len(trials) != TRIAL_COUNT:
-        raise ValueError(f"Expected {TRIAL_COUNT} trials for {case['id']}.")
+    if status != "fail" and len(trials) != trial_count:
+        raise ValueError(f"Expected {trial_count} trials for {case['id']}.")
     score = None
     if status == "pass":
         points = sum(round(trial["score"] * FULL_SCORE) for trial in trials)
-        score = round(points / TRIAL_COUNT) / FULL_SCORE
+        score = round(points / trial_count) / FULL_SCORE
     entry = {
         "caseId": case["id"], "itemId": case["itemId"], "origin": case.get("origin"),
         "status": status, "passed": status == "pass", "score": score, "trials": trials,

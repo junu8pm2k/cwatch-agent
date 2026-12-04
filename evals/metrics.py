@@ -1,6 +1,7 @@
 import json
 import math
 import os
+import re
 from functools import lru_cache
 from time import perf_counter
 
@@ -103,6 +104,39 @@ def code_check(rule, output, trace):
     if kind == "max_characters":
         count = sum(not char.isspace() for char in output)
         return count <= rule["limit"], f'回答含 {count} 个非空白字符，上限为 {rule["limit"]}。', ["answer"]
+    if kind == "regex_match":
+        flag_spec = rule.get("flags") or ""
+        if any(char not in ("i", "m") for char in flag_spec):
+            raise ValueError(f"unsupported regex flags: {flag_spec}")
+        flags = (re.IGNORECASE if "i" in flag_spec else 0) | (re.MULTILINE if "m" in flag_spec else 0)
+        patterns = rule["patterns"]
+        if not patterns:
+            raise ValueError("regex_match requires at least one pattern")
+        matched = []
+        missing = []
+        for pattern in patterns:
+            try:
+                compiled = re.compile(pattern, flags)
+            except re.error as error:
+                raise ValueError(f"invalid regex pattern {pattern!r}: {error}") from None
+            if compiled.search(output):
+                matched.append(pattern)
+            else:
+                missing.append(pattern)
+        mode = rule["mode"]
+        if mode == "all":
+            if not missing:
+                return True, f"回答命中全部 {len(patterns)} 项模式检查。", ["answer"]
+            return False, f"回答缺少 {len(missing)}/{len(patterns)} 项必需模式。", ["answer"]
+        if mode == "any":
+            if matched:
+                return True, f"回答命中 {len(matched)}/{len(patterns)} 项候选模式。", ["answer"]
+            return False, f"回答未命中任意候选模式（共 {len(patterns)} 项）。", ["answer"]
+        if mode == "none":
+            if not matched:
+                return True, f"回答未命中 {len(patterns)} 项禁止模式。", ["answer"]
+            return False, f"回答命中 {len(matched)}/{len(patterns)} 项禁止模式。", ["answer"]
+        raise ValueError(f"unsupported regex_match mode: {mode}")
 
     if trace is None:
         raise ValueError("此规则需要经过校验的完整 Trace。")

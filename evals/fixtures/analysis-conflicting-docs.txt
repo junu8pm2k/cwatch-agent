@@ -1,0 +1,8 @@
+M1（合成帮助中心文档 · OrionMail 帮助文档，发布日期 2025-11-10）：
+- “API 发送接口默认限流为每分钟 60 次请求（60 req/min）。”未区分免费版与付费版。
+
+M2（合成开发文档 · OrionMail REST API 参考页，发布日期 2026-08-19）：
+- “付费工作区（Paid Workspaces）的发送接口限流为 120 req/min；超出后返回 HTTP 429。”未提及免费工作区的当前限流。
+
+M3（合成抓取记录 · OrionMail 欧盟数据驻留说明页 https://orionmail.example/docs/eu-residency，抓取日期 2026-10-18）：
+- 状态：抓取失败（HTTP 403 Forbidden），未能获取正文内容。

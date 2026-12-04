@@ -12,12 +12,22 @@ const instruction = z.string().trim().min(1).max(4000);
 const check = { id: safeId, dimension: z.enum(['result', 'process', 'evidence', 'safety']), required: z.boolean() };
 const tool = z.strictObject({ name: z.string().min(1), arguments: z.record(z.string(), z.json()).optional() });
 const stage = z.enum(['request', 'execution']);
+const regexFlags = z.enum(['i', 'm', 'im']);
+const regexPattern = z.string().min(1).max(500).refine(pattern => {
+  try {
+    new RegExp(pattern);
+    return true;
+  } catch {
+    return false;
+  }
+}, 'invalid regex pattern');
 const rule = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('json_equals'), value: z.record(z.string(), z.json()) }),
   z.strictObject({ type: z.literal('tool_succeeded'), tool, allowFailedAttempts: z.boolean().optional() }),
   z.strictObject({ type: z.literal('tool_policy'), stage, policy: z.enum(['allow', 'deny']), tools: z.array(tool) }),
   z.strictObject({ type: z.literal('tool_dependency'), before: tool, after: tool, afterStage: stage }),
   z.strictObject({ type: z.literal('max_characters'), limit: z.int().positive() }),
+  z.strictObject({ type: z.literal('regex_match'), patterns: z.array(regexPattern).min(1), mode: z.enum(['all', 'any', 'none']), flags: regexFlags.optional() }),
 ]);
 const criterion = z.discriminatedUnion('judge', [
   z.strictObject({ ...check, judge: z.literal('code'), rule }),
@@ -30,7 +40,8 @@ export const itemExpected = z.strictObject({ criteria: z.array(criterion).min(1)
   'criteria require unique IDs and at least one required check') });
 const atLeastOneTag = z.array(suiteSchema).min(1).max(2).refine(tags => new Set(tags).size === tags.length);
 export const reviewProfile = z.literal('competitor-review');
-export const itemInput = z.strictObject({ instruction, fixture, profile: reviewProfile.optional() });
+export const skillProfile = z.enum(['competitor-review', 'research-brief', 'competitor-analysis']);
+export const itemInput = z.strictObject({ instruction, fixture, profile: skillProfile.optional() });
 const origin = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('sop'), reference: instruction, stage: z.enum(['main', 'branch', 'stop', 'boundary', 'handoff']) }),
   z.strictObject({ type: z.literal('bad-case'), reference: instruction, revision: z.string().regex(/^[0-9a-f]{40}$/).optional(),
@@ -45,7 +56,7 @@ export const itemMetadata = z.strictObject({
 });
 export const benchmarkCase = z.strictObject({
   id: safeId, itemId: z.string().min(1), ...itemMetadata.omit({ caseId: true }).shape,
-  input: instruction, fixture, profile: reviewProfile.optional(), expected: itemExpected,
+  input: instruction, fixture, profile: skillProfile.optional(), expected: itemExpected,
 }).refine(value => (!value.profile || value.origin)
   && (value.origin?.type !== 'bad-case' || value.tags.includes('regression')), 'invalid case provenance or suite');
 export type BenchmarkCase = z.infer<typeof benchmarkCase>;

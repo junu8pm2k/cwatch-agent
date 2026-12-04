@@ -134,7 +134,7 @@ export async function publishBenchmark(runDir: string, expectedRunId: string) {
   if (!connection) throw Error('benchmark upload requires Langfuse project keys');
   const report = resultSchema.parse(readJson(join(runDir, 'report.json')));
   if (report.runId !== expectedRunId) throw Error('benchmark report run identity mismatch');
-  const reviewTests = report.suite === 'review-tests';
+  const reviewTests = report.suite === 'review-tests' || report.suite === 'analysis-tests';
   const timestamp = new Date(report.startedAt).toISOString();
   const { environment } = connection;
   const redactor = new Redactor(Object.entries(process.env).filter(([key]) => /KEY|TOKEN|SECRET|PASSWORD/i.test(key)).map(([, value]) => value ?? ''));

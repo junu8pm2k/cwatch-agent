@@ -1,0 +1,12 @@
+M1（合成厂商博客 · BoltSearch 营销博客，发布日期 2026-09-01）：
+- 主标题：“BoltSearch 检索速度比 TerraIndex 快 3.2 倍”。
+- 底部小字说明：BoltSearch 数据取自 16 核 NVMe 机器、100 万（1M）向量规模下的 p50 延迟（12ms）；TerraIndex 对照数据引用自 2025-03 某第三方博客在 4 核 HDD 机器、1,000 万（10M）向量规模下测得的 p99 延迟（38.4ms）。
+
+M2（合成评测报告 · 独立性能复现报告，发布日期 2026-09-14）：
+- 测试环境统一为 8 核 NVMe、500 万（5M）向量：BoltSearch 默认配置（HNSW efSearch=32）测得 p99 延迟 44ms，但 Recall@10 仅为 0.88；TerraIndex 默认配置测得 p99 延迟 51ms，Recall@10 为 0.96。报告指出 BoltSearch 默认参数以牺牲召回率换取更低延迟。
+
+M3（合成厂商回应 · TerraIndex 工程团队博客，发布日期 2026-09-20）：
+- 回应称：“当把 BoltSearch 调优至与 TerraIndex 相同的 0.96 Recall@10 时，BoltSearch 的 p99 延迟升至 68ms。”但该文章仅贴出一张汇总柱状图，未公开完整参数配置与可复现脚本。
+
+M4（合成抓取记录 · 基准仓库链接抓取日志，抓取日期 2026-09-25）：
+- BoltSearch 博客中指向基准测试仓库的公开链接返回 HTTP 404 Not Found，无法查看其原始测试脚本与数据集。

@@ -1,0 +1,12 @@
+M1（合成官网首页文案 · PulseGrid 首页，抓取日期 2026-10-12）：
+- 主标题：“Enterprise-grade zero-downtime AI orchestration for mission-critical teams”。
+- 主 CTA 按钮：“Book a Demo”与“Contact Sales”，首页未提供自助试用注册入口或公开标价。
+
+M2（合成服务条款与文档 · PulseGrid SLA 说明页，抓取日期 2026-10-12）：
+- 仅签署年度 Enterprise 合同的客户享有 99.5% 月度可用性 SLA 承诺；Standard 与 Growth 计划无 SLA 承诺。文档未提及零停机（zero-downtime）保障条款。
+
+M3（合成更新日志 · PulseGrid Changelog，发布日期 2026-09-12）：
+- 条目正文：“Newly added webhook retries and dead-letter queue for production workflows.”未写明具体首次上线日期或灰度范围。
+
+M4（合成公开招聘页 · PulseGrid 招聘列表，抓取日期 2026-10-12）：
+- 正在招聘 3 名“Enterprise Account Executive (Financial Services)”与 1 名“SOC2 Compliance Lead”。
