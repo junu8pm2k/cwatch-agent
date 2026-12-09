@@ -815,6 +815,7 @@ main#main {
   border-radius: 20px;
   background: var(--surface);
   box-shadow: var(--shadow-xs);
+  transition: border-color 150ms ease, box-shadow 150ms ease;
 }
 
 .home-composer:focus-within {
@@ -888,11 +889,17 @@ main#main {
   border: 0;
   border-radius: 50%;
   background: var(--accent);
-  color: var(--surface);
+  color: var(--on-accent);
+  cursor: pointer;
+  transition: transform 120ms ease, background 140ms ease, opacity 140ms ease;
 }
 
 .home-send:hover:not(:disabled) {
   filter: brightness(.9);
+}
+
+.home-send:active:not(:disabled) {
+  transform: scale(0.95);
 }
 
 .home-send:disabled {
@@ -1332,8 +1339,9 @@ main#main {
   gap: 2px;
   width: 100%;
   min-height: 62px;
-  padding: 10px 22px 10px 4px;
+  padding: 10px 26px 10px 10px;
   border: 0;
+  border-radius: var(--radius-sm);
   background: transparent;
   text-align: left;
   transition: background 150ms ease;
@@ -1352,6 +1360,10 @@ main#main {
   border-width: 1.5px 1.5px 0 0;
   transform: translateY(-50%) rotate(45deg);
   color: var(--accent);
+  transition: transform 150ms ease;
+}
+.suggestion-card:hover::after {
+  transform: translate(2px, -50%) rotate(45deg);
 }
 .suggestion-card strong {
   font-size: 14px;
