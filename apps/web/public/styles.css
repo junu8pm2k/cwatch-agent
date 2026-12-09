@@ -2401,6 +2401,13 @@ main#main {
 .md-copy-btn:hover {
   background: var(--accent-soft);
 }
+.button.is-copied,
+.button.ghost.is-copied:hover:not(:disabled),
+.ghost-btn.is-copied,
+.md-copy-btn.is-copied {
+  border-color: var(--ok);
+  color: var(--ok);
+}
 .md-code-block pre {
   margin: 0;
   padding: 12px 14px;

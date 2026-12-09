@@ -74,6 +74,22 @@ import {
   type MainTab,
 } from './client/state.ts';
 
+const copyResetState = new WeakMap<HTMLButtonElement, { label: string; timer: ReturnType<typeof setTimeout> }>();
+
+function flashCopied(button: HTMLButtonElement, fallbackLabel?: string): void {
+  const existing = copyResetState.get(button);
+  if (existing) clearTimeout(existing.timer);
+  const label = existing?.label ?? (button.textContent?.trim() || fallbackLabel || '');
+  button.textContent = '已复制';
+  button.classList.add('is-copied');
+  const timer = setTimeout(() => {
+    button.textContent = label;
+    button.classList.remove('is-copied');
+    copyResetState.delete(button);
+  }, 1600);
+  copyResetState.set(button, { label, timer });
+}
+
 function applyTheme(instant = false): void {
   if (instant) document.documentElement.classList.add('theme-switching');
   document.documentElement.dataset.theme = state.theme;
@@ -82,7 +98,11 @@ function applyTheme(instant = false): void {
     void document.documentElement.offsetHeight;
     document.documentElement.classList.remove('theme-switching');
   }
-  $('theme-toggle').setAttribute('aria-pressed', String(state.theme === 'dark'));
+  const toggle = $('theme-toggle');
+  const label = state.theme === 'dark' ? '切换为浅色模式' : '切换为深色模式';
+  toggle.setAttribute('aria-pressed', String(state.theme === 'dark'));
+  toggle.setAttribute('aria-label', label);
+  toggle.title = label;
 }
 
 function setSettingsOpen(open: boolean): void {
@@ -1536,7 +1556,7 @@ document.body.addEventListener('click', event => {
         const report = cached ?? await fetchReportApi(run.id, saved);
         if (!run.reportReview) state.reportCache.set(run.id, report);
         await navigator.clipboard.writeText(report);
-        copyReportBtn.textContent = '已复制';
+        flashCopied(copyReportBtn);
         announce('报告已复制。');
       } catch {
         alertError('浏览器未允许复制，请下载报告。');
@@ -1583,8 +1603,7 @@ document.body.addEventListener('click', event => {
   if (copyCodeBtn) {
     const code = copyCodeBtn.closest('.md-code-block')?.querySelector('code')?.textContent ?? '';
     void navigator.clipboard.writeText(code).then(() => {
-      copyCodeBtn.textContent = '已复制';
-      setTimeout(() => { copyCodeBtn.textContent = '复制代码'; }, 1600);
+      flashCopied(copyCodeBtn, '复制代码');
     }).catch(() => alertError('浏览器未允许复制。'));
     return;
   }
@@ -1595,8 +1614,7 @@ document.body.addEventListener('click', event => {
     const content = state.current?.messages?.[idx]?.content;
     if (content !== undefined) {
       void navigator.clipboard.writeText(content).then(() => {
-        copyMsgBtn.textContent = '已复制';
-        setTimeout(() => { copyMsgBtn.textContent = '复制'; }, 1600);
+        flashCopied(copyMsgBtn, '复制');
       }).catch(() => alertError('浏览器未允许复制。'));
     }
     return;
