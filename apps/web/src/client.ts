@@ -17,7 +17,7 @@ import {
   renderProcess,
   updateApprovalClocks,
 } from './client/conversation.ts';
-import { renderEvidenceRail } from './client/evidence-rail.ts';
+import { renderEvidenceRail, shouldShowEvidenceRail } from './client/evidence-rail.ts';
 import {
   closeConnectionEditor,
   closeSkillModal,
@@ -213,6 +213,9 @@ function openExportModal(trigger?: HTMLElement | null): void {
     for (const ev of claim.evidence) {
       uniqueEvidence.add(ev.snapshotHash ? `${ev.url}|${ev.snapshotHash}` : `${ev.source}|${ev.url}|${ev.title}`);
     }
+  }
+  for (const ev of run.evidence ?? []) {
+    uniqueEvidence.add(ev.snapshotHash ? `${ev.url}|${ev.snapshotHash}` : `${ev.source}|${ev.url}|${ev.title}`);
   }
   $('export-modal-sub').textContent = `${taskTitle(run.task)} · ${run.claims.length} 项主张 · ${uniqueEvidence.size} 份证据 · ${run.gaps.length} 项缺口`;
 
@@ -677,7 +680,9 @@ function renderReport(): void {
           <div class="evidence-links">${evHtml}</div>
         </article>`;
       }).join('')
-    : '<p class="field-note">本次没有可进入结构化主张的证据，请查看右侧信息缺口与下方完整报告。</p>';
+    : run.evidence?.length
+      ? '<p class="field-note">本次采集来源未满足时间窗或归属门禁，未生成结构化主张；已采集的证据卡片已展示在右侧，完整说明请见下方报告。</p>'
+      : '<p class="field-note">本次没有可进入结构化主张的证据，请查看右侧信息缺口与下方完整报告。</p>';
 
   const metricsHtml = renderMetricsRibbon(run);
   const reviewGateHtml = renderReviewGateCard(run);
@@ -693,7 +698,7 @@ function renderReport(): void {
       <div class="report-heading">
         <div>
           <h3 class="serif-sub">${(state.savedReportMode ? review?.savedRevision : review?.revision) ? '原始核验主张与引用' : '调查结论与引用'}</h3>
-          <p class="report-sub-hint">点击任意主张卡片，可联动高亮右侧对应证据来源。</p>
+          <p class="report-sub-hint">${run.claims.length ? '点击任意主张卡片，可联动高亮右侧对应证据来源。' : '右侧证据栏汇总了本次采集的来源快照与信息缺口。'}</p>
         </div>
         <span class="report-mode">${run.mode === 'replay' ? '合成快照 · 演示' : '本地草稿 · 待核对'}</span>
       </div>
@@ -757,7 +762,7 @@ function renderRun(): void {
 
   wb.dataset.hasRun = String(hasRun);
   wb.dataset.conversation = String(Boolean(run?.conversation));
-  wb.dataset.hasRail = String(investigation);
+  wb.dataset.hasRail = String(shouldShowEvidenceRail(run));
   syncHeaderControls();
 
   if (!run) {
@@ -1596,6 +1601,36 @@ document.body.addEventListener('click', event => {
   if (target.closest('[data-jump-report]')) {
     if (state.tab !== 'report') showTab('report');
     $('report-content').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return;
+  }
+
+  const followupBtn = target.closest<HTMLButtonElement>('[data-followup-question]');
+  if (followupBtn) {
+    const question = followupBtn.dataset.followupQuestion;
+    if (question) {
+      const box = $<HTMLTextAreaElement>('report-question');
+      box.value = `请基于本次已读取的来源页面，把「${question}」中已观察到的具体内容、数据与来源链接整理成清晰清单，并标明仍需我人工确认的日期或条款。`;
+      $('report-review').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      box.focus();
+      announce('已预填复核追问，可直接发送或修改。');
+    }
+    return;
+  }
+
+  const annotateBtn = target.closest<HTMLButtonElement>('[data-annotate-question]');
+  if (annotateBtn) {
+    const question = annotateBtn.dataset.annotateQuestion;
+    if (question) {
+      const details = $('annotation-editor') as HTMLDetailsElement;
+      details.open = true;
+      $<HTMLTextAreaElement>('annotation-quote').value = question;
+      const note = $<HTMLTextAreaElement>('annotation-note');
+      if (!note.value.trim()) note.value = '人工核对来源后确认：';
+      details.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      note.focus();
+      note.setSelectionRange(note.value.length, note.value.length);
+      announce('已打开人工核验标注表单。');
+    }
     return;
   }
 

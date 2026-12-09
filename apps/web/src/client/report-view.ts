@@ -60,16 +60,19 @@ function collectEvidenceStats(run: RunSnapshot): {
   const uniqueEvidence = new Map<string, RunClaimEvidence>();
   const domains = new Set<string>();
 
+  const recordEvidence = (ev: RunClaimEvidence): void => {
+    const key = ev.snapshotHash
+      ? `${ev.url}|${ev.snapshotHash}`
+      : `${ev.source}|${ev.url}|${ev.title}`;
+    if (!uniqueEvidence.has(key)) uniqueEvidence.set(key, ev);
+    const host = extractEvidenceDomain(ev);
+    if (host) domains.add(host);
+  };
+
   for (const claim of run.claims) {
-    for (const ev of claim.evidence) {
-      const key = ev.snapshotHash
-        ? `${ev.url}|${ev.snapshotHash}`
-        : `${ev.source}|${ev.url}|${ev.title}`;
-      if (!uniqueEvidence.has(key)) uniqueEvidence.set(key, ev);
-      const host = extractEvidenceDomain(ev);
-      if (host) domains.add(host);
-    }
+    for (const ev of claim.evidence) recordEvidence(ev);
   }
+  for (const ev of run.evidence ?? []) recordEvidence(ev);
 
   let verifiedCount = 0;
   for (const ev of uniqueEvidence.values()) {
@@ -200,6 +203,82 @@ export function renderMetricsRibbon(run: RunSnapshot): string {
     </div>`;
 }
 
+const REVIEW_DIMENSION_LABELS: Record<string, string> = {
+  scope: '范围一致',
+  source_identity: '来源与身份',
+  citation: '引用可回查',
+  evidence_support: '证据支撑',
+  conflicts_and_gaps: '冲突与缺口',
+  report_consistency: '报告表达一致',
+};
+
+function shortQuestionLabel(text: string): string {
+  const cleaned = text.replace(/\s+/g, ' ').trim();
+  return cleaned.length > 36 ? cleaned.slice(0, 35) + '…' : cleaned;
+}
+
+function questionLabelMap(run: RunSnapshot): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const q of run.assessment?.collection?.questions ?? []) {
+    map.set(q.questionId, shortQuestionLabel(q.question));
+  }
+  for (const q of run.plan?.questions ?? []) {
+    if (!map.has(q.id)) map.set(q.id, shortQuestionLabel(q.question));
+  }
+  return map;
+}
+
+function formatReviewIssues(run: RunSnapshot, rawIssues: readonly string[]): string[] {
+  const qLabels = questionLabelMap(run);
+  const detailedQuestions = new Set<string>();
+  for (const issue of rawIssues) {
+    const match = /^([a-zA-Z0-9_-]+):(scope|source_identity|citation|evidence_support|conflicts_and_gaps|report_consistency):([\s\S]+)$/.exec(issue);
+    if (match) detailedQuestions.add(match[1]);
+  }
+
+  const formatted: string[] = [];
+  for (const issue of rawIssues) {
+    const detailed = /^([a-zA-Z0-9_-]+):(scope|source_identity|citation|evidence_support|conflicts_and_gaps|report_consistency):([\s\S]+)$/.exec(issue);
+    if (detailed) {
+      const [, qid, dim, detail] = detailed;
+      const qTitle = qLabels.get(qid) ?? qid;
+      const dimLabel = REVIEW_DIMENSION_LABELS[dim] ?? dim;
+      formatted.push(`【${qTitle}】${dimLabel}：${detail.trim()}`);
+      continue;
+    }
+    const statusOnly = /^([a-zA-Z0-9_-]+):(insufficient|conflict)$/.exec(issue);
+    if (statusOnly) {
+      const [, qid, status] = statusOnly;
+      if (detailedQuestions.has(qid)) continue;
+      const qTitle = qLabels.get(qid) ?? qid;
+      formatted.push(`【${qTitle}】${status === 'conflict' ? '存在冲突证据，需人工核验取舍。' : '缺少满足自动门禁的证据，建议人工核验下方已读来源。'}`);
+      continue;
+    }
+    if (issue === 'no_supported_claims') {
+      formatted.push('本次暂无同时满足时间窗与归属门禁的自动主张，已采集的来源均已保留供人工核验。');
+      continue;
+    }
+    if (issue.startsWith('snapshot_missing_or_corrupt:')) {
+      formatted.push(`原始页面快照缺失或哈希核验异常（${issue.slice('snapshot_missing_or_corrupt:'.length)}）。`);
+      continue;
+    }
+    if (issue.startsWith('counter_evidence:')) {
+      formatted.push(`存在与主张相矛盾的反证记录（${issue.slice('counter_evidence:'.length)}），请结合正反来源人工确认。`);
+      continue;
+    }
+    if (issue.startsWith('community_only:')) {
+      formatted.push(`仅来自社区讨论（${issue.slice('community_only:'.length)}），缺少官方来源交叉确认。`);
+      continue;
+    }
+    if (issue.startsWith('forum_identity_unverified:')) {
+      formatted.push(`论坛发言者身份尚未核验（${issue.slice('forum_identity_unverified:'.length)}）。`);
+      continue;
+    }
+    formatted.push(issue);
+  }
+  return [...new Set(formatted)];
+}
+
 export function renderReviewGateCard(run: RunSnapshot): string {
   const reviewState = resolveReviewState(run);
 
@@ -211,8 +290,16 @@ export function renderReviewGateCard(run: RunSnapshot): string {
     const gapPill = run.gaps.length > 0
       ? `<span class="gate-meta-pill tone-warn">采集缺口 ${run.gaps.length} 项</span>`
       : '';
-    const bodyHtml = review.issues.length > 0
-      ? `<ul class="report-gate-issues">${review.issues.map(issue => `<li>${escapeHtml(issue)}</li>`).join('')}</ul>`
+    const findings = run.assessment?.findings ?? [];
+    const verifiedQ = findings.filter(f => f.status === 'verified').length;
+    const manualQ = findings.length - verifiedQ;
+    const stats = collectEvidenceStats(run);
+    const overviewLine = findings.length && manualQ > 0
+      ? `<p class="report-gate-summary">已自动核验 <strong>${verifiedQ}/${findings.length}</strong> 个调查问题（${run.claims.length} 条主张）；其余 <strong>${manualQ}</strong> 个问题需人工复核，已保留 <strong>${stats.evidenceCount}</strong> 份可点击来源快照供直接查证。</p>`
+      : '';
+    const readableIssues = formatReviewIssues(run, review.issues);
+    const bodyHtml = readableIssues.length > 0
+      ? `${overviewLine}<ul class="report-gate-issues">${readableIssues.map(issue => `<li>${escapeHtml(issue)}</li>`).join('')}</ul>`
       : '<p class="report-gate-ok">规则核验通过，未发现主张与证据冲突</p>';
 
     return `
@@ -503,6 +590,10 @@ function renderCollectStageBody(run: RunSnapshot, steps: MergedActivity[]): stri
       if (safe && !visitedUrls.has(safe)) visitedUrls.set(safe, ev.title || safe);
     }
   }
+  for (const ev of run.evidence ?? []) {
+    const safe = safeUrl(ev.url);
+    if (safe && !visitedUrls.has(safe)) visitedUrls.set(safe, ev.title || safe);
+  }
 
   const latest = stageToolSteps.at(-1);
   const latestLabel = latest
@@ -568,8 +659,9 @@ function renderReviewStageBody(run: RunSnapshot): string {
     : '0 轮（首轮直通）';
 
   if (run.review) {
-    const issuesHtml = run.review.issues.length
-      ? `<ul class="pipeline-list">${run.review.issues.map(issue => `<li>${escapeHtml(issue)}</li>`).join('')}</ul>`
+    const readableIssues = formatReviewIssues(run, run.review.issues);
+    const issuesHtml = readableIssues.length
+      ? `<ul class="pipeline-list">${readableIssues.map(issue => `<li>${escapeHtml(issue)}</li>`).join('')}</ul>`
       : '<p class="pipeline-muted">规则核验通过，未发现主张与证据冲突。</p>';
     return `
       <div class="pipeline-kv-strip">
@@ -578,7 +670,7 @@ function renderReviewStageBody(run: RunSnapshot): string {
         <div class="pipeline-stat"><span class="pipeline-field-label">核验引用数</span><strong>${run.review.evidenceRefs.length} 项</strong></div>
       </div>
       <div class="pipeline-field">
-        <span class="pipeline-field-label">发现问题 (${run.review.issues.length})</span>
+        <span class="pipeline-field-label">复核说明 (${readableIssues.length})</span>
         ${issuesHtml}
       </div>`;
   }
