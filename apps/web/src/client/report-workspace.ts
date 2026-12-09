@@ -137,9 +137,16 @@ export function bindReportReview(refresh: () => void, changed: (id: string, revi
     void act('annotation', (run, review) => annotateReportApi(run.id, { revision: review.revision, quote, note, ...(replacement.trim() ? { replacement } : {}) }), () => { annotation.reset(); announce('标注已添加。'); });
   });
   const dialogue = $<HTMLFormElement>('report-followup-form');
+  const question = $<HTMLTextAreaElement>('report-question');
+  question.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.isComposing && !question.disabled && !dialogue.hidden) {
+      event.preventDefault();
+      dialogue.requestSubmit();
+    }
+  });
   dialogue.addEventListener('submit', event => {
     event.preventDefault();
-    const text = $<HTMLTextAreaElement>('report-question').value.trim();
+    const text = question.value.trim();
     if (!text) return;
     void act('reply', (run) => {
       const messageId = pendingMessage?.runId === run.id && pendingMessage.text === text ? pendingMessage.messageId : crypto.randomUUID();
