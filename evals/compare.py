@@ -26,7 +26,6 @@ def criterion_summary(case_entry: dict) -> dict[str, dict]:
     trials = case_entry.get("trials", [])
     if not trials:
         return {}
-    # Use the last trial (failed trial if early-stopped, or final passing trial) plus aggregated worst status.
     by_name: dict[str, list[dict]] = {}
     for trial in trials:
         for score in trial.get("scores", []):

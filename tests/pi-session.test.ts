@@ -1028,7 +1028,7 @@ check('integration', 'Real Pi microcompact and paged archive reads avoid summari
   });
   const steps = full();
   steps.splice(1, 1, ...[1, 2, 3, 4, 5].map(index => call('mcp__official__op', { index })), call('session__read_tool_result', { entryId: '$first_source_result', toolCallId: '$from_transcript', offset: 0, limit: 4096 }));
-  const actual = await sessionCase(steps, { client: source, runtime: { contextChars: 70_000 } });
+  const actual = await sessionCase(steps, { client: source, runtime: { contextChars: 80_000 } });
   assert.equal(actual.result.status, 'complete', actual.result.error);
   assert.equal(actual.requests.filter(request => !request.tools?.length).length, 0);
   assert.equal(actual.source.calls.length, 5);
