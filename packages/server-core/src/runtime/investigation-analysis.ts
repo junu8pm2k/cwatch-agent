@@ -44,9 +44,15 @@ export function inspectFindings(raw: unknown, findings: Finding[], claims: Claim
       ...flagged.map(check => ({ dimension: check.dimension, correction: check.correction!, claimIds: finding.claimIds, evidenceIds })),
       ...machineIssues.map(issue => ({ dimension: (issue.startsWith('counter_') || issue.startsWith('conflicting_') ? 'conflicts_and_gaps' : /^(?:community_only|forum_identity_unverified):/.test(issue) ? 'source_identity' : 'citation') as typeof reviewDimensions[number], correction: issue, claimIds: finding.claimIds, evidenceIds })),
     ];
+    const fixSummary = fixes.map(fix => fix.correction).join('；');
+    const conclusion = finding.status === 'verified'
+      ? '暂缓原结论。' + fixes.map(fix => fix.correction).join('。')
+      : fixSummary && !finding.conclusion.includes(fixSummary)
+        ? `${finding.conclusion} 复核要点：${fixSummary}`
+        : finding.conclusion;
     const effective = fixes.length
       ? { ...finding, status: finding.status === 'conflict' || machineIssues.some(issue => /counter_evidence|conflicting_supported/.test(issue)) ? 'conflict' as const : 'insufficient' as const,
-        claimIds: [], conclusion: '暂缓原结论。' + fixes.map(fix => fix.correction).join('。') }
+        claimIds: [], conclusion }
       : finding;
     return { questionId: finding.questionId, checks, fixes, finding: effective };
   });

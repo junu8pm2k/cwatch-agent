@@ -35,6 +35,165 @@ function verifiedPlan(store: FileStore, runId: string, plan: Plan | undefined, s
   if (hash(saved) !== hash(plan)) throw new Error('working_state_plan_changed');
   return { path, hash: hash(plan), text: JSON.stringify(plan) };
 }
+const MAX_STATE_ATTACHMENT_CHARS = 22_000;
+
+function fitTrailingArray<T>(
+  items: readonly T[],
+  build: (slice: T[], omitted: number) => Record<string, unknown>,
+  maxChars: number,
+): { slice: T[]; omitted: number } {
+  let lo = 0;
+  let hi = items.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    const omitted = items.length - mid;
+    if (JSON.stringify(build(items.slice(omitted), omitted)).length <= maxChars) lo = mid;
+    else hi = mid - 1;
+  }
+  const omitted = items.length - lo;
+  return { slice: items.slice(omitted), omitted };
+}
+
+const NON_REF_BUDGET_RATIO = 0.65;
+const MAX_RECENT_RESULT_STATUSES = 12;
+const PLAN_PREVIEW_TRIM_LIMITS = [1500, 500, 0] as const;
+const MAX_GAPS_SOFT = 20;
+const MAX_GAP_CHARS_SOFT = 300;
+const MAX_GAPS_HARD = 5;
+const MAX_GAP_CHARS_HARD = 160;
+const MAX_REVIEW_ISSUES = 15;
+const MAX_REVIEW_ISSUE_CHARS = 240;
+const MAX_RECENT_IDS = 40;
+const MAX_TASK_INSTRUCTION_CHARS = 2000;
+
+function summarizeStatuses(statuses: readonly string[]): { counts: Record<string, number>; recent: string[]; omitted: number } {
+  const counts: Record<string, number> = {};
+  for (const status of statuses) counts[status] = (counts[status] ?? 0) + 1;
+  const recent = statuses.slice(-MAX_RECENT_RESULT_STATUSES);
+  return { counts, recent, omitted: Math.max(0, statuses.length - recent.length) };
+}
+
+function compactSourceProgress(snapshot: Record<string, unknown>): void {
+  if (!Array.isArray(snapshot.sourceProgress)) return;
+  snapshot.sourceProgress = snapshot.sourceProgress.map(entry => {
+    if (!entry || typeof entry !== 'object') return entry;
+    const item = entry as Record<string, unknown>;
+    if (!Array.isArray(item.resultStatuses) || item.resultStatuses.length <= MAX_RECENT_RESULT_STATUSES) return entry;
+    const summary = summarizeStatuses(item.resultStatuses as string[]);
+    return { ...item, resultStatuses: summary.recent, resultStatusCounts: summary.counts, resultStatusesOmitted: summary.omitted };
+  });
+}
+
+function truncatePlanPreview(snapshot: Record<string, unknown>, exceedsBudget: () => boolean): void {
+  if (!exceedsBudget() || !snapshot.plan || typeof snapshot.plan !== 'object') return;
+  const plan = snapshot.plan as Record<string, unknown>;
+  if (typeof plan.preview !== 'string') return;
+  let preview = plan.preview;
+  for (const limit of PLAN_PREVIEW_TRIM_LIMITS) {
+    if (preview.length > limit && exceedsBudget()) {
+      preview = preview.slice(0, limit);
+      plan.preview = preview;
+      plan.previewTruncated = true;
+    }
+  }
+}
+
+function trimGaps(snapshot: Record<string, unknown>, maxItems: number, maxItemChars: number, appendEllipsis: boolean): void {
+  if (!Array.isArray(snapshot.gaps) || snapshot.gaps.length <= maxItems) return;
+  const existing = typeof snapshot.gapsOmitted === 'number' ? snapshot.gapsOmitted : 0;
+  snapshot.gapsOmitted = existing + snapshot.gaps.length - maxItems;
+  snapshot.gaps = (snapshot.gaps as unknown[]).slice(-maxItems).map(gap => {
+    if (typeof gap !== 'string' || gap.length <= maxItemChars) return gap;
+    return appendEllipsis ? gap.slice(0, maxItemChars - 1) + '…' : gap.slice(0, maxItemChars);
+  });
+}
+
+function trimReviewIssues(snapshot: Record<string, unknown>): void {
+  if (!snapshot.review || typeof snapshot.review !== 'object') return;
+  const review = snapshot.review as Record<string, unknown>;
+  if (!Array.isArray(review.issues) || review.issues.length === 0) return;
+  const total = review.issues.length;
+  review.issues = (review.issues as unknown[]).slice(0, MAX_REVIEW_ISSUES).map(issue =>
+    typeof issue === 'string' && issue.length > MAX_REVIEW_ISSUE_CHARS ? issue.slice(0, MAX_REVIEW_ISSUE_CHARS - 1) + '…' : issue,
+  );
+  if (total > MAX_REVIEW_ISSUES) review.issuesOmitted = total - MAX_REVIEW_ISSUES;
+}
+
+function trimTrailingIds(snapshot: Record<string, unknown>, field: 'evidenceIds' | 'claimIds'): void {
+  if (!Array.isArray(snapshot[field]) || (snapshot[field] as unknown[]).length <= MAX_RECENT_IDS) return;
+  const items = snapshot[field] as unknown[];
+  snapshot[field] = items.slice(-MAX_RECENT_IDS);
+  snapshot[field + 'Omitted'] = items.length - MAX_RECENT_IDS;
+}
+
+function compactTaskMetadata(snapshot: Record<string, unknown>, exceedsBudget: () => boolean): void {
+  if (!exceedsBudget() || !snapshot.task || typeof snapshot.task !== 'object') return;
+  const taskObj = snapshot.task as Record<string, unknown>;
+  if ('context' in taskObj) {
+    delete taskObj.context;
+    snapshot.taskContextOmitted = true;
+  }
+  if (exceedsBudget() && typeof taskObj.instruction === 'string' && taskObj.instruction.length > MAX_TASK_INSTRUCTION_CHARS) {
+    taskObj.instruction = taskObj.instruction.slice(0, MAX_TASK_INSTRUCTION_CHARS) + '…';
+    snapshot.taskInstructionTruncated = true;
+  }
+}
+
+function compactNonRefFields(snapshot: Record<string, unknown>, allRefs: readonly unknown[] | undefined, maxChars: number): void {
+  const baseLimit = Math.floor(maxChars * NON_REF_BUDGET_RATIO);
+  const exceedsBaseLimit = (): boolean => {
+    const candidate = allRefs ? { ...snapshot, toolResultRefs: [], toolResultRefsOmitted: allRefs.length } : snapshot;
+    return JSON.stringify(candidate).length > baseLimit;
+  };
+  if (!exceedsBaseLimit()) return;
+
+  compactSourceProgress(snapshot);
+  truncatePlanPreview(snapshot, exceedsBaseLimit);
+  if (exceedsBaseLimit()) trimGaps(snapshot, MAX_GAPS_SOFT, MAX_GAP_CHARS_SOFT, true);
+  if (exceedsBaseLimit()) trimReviewIssues(snapshot);
+  if (exceedsBaseLimit()) trimTrailingIds(snapshot, 'evidenceIds');
+  if (exceedsBaseLimit()) trimTrailingIds(snapshot, 'claimIds');
+  compactTaskMetadata(snapshot, exceedsBaseLimit);
+}
+
+function fitToolResultRefs(snapshot: Record<string, unknown>, allRefs: readonly unknown[] | undefined, maxChars: number): void {
+  if (!allRefs || allRefs.length === 0) return;
+  const fitted = fitTrailingArray(
+    allRefs,
+    (slice, omitted) => ({ ...snapshot, toolResultRefs: slice, ...(omitted > 0 ? { toolResultRefsOmitted: omitted } : {}) }),
+    maxChars,
+  );
+  snapshot.toolResultRefs = fitted.slice;
+  if (fitted.omitted > 0) snapshot.toolResultRefsOmitted = fitted.omitted;
+}
+
+function applyLastResortTrim(snapshot: Record<string, unknown>, maxChars: number): string {
+  if (Array.isArray(snapshot.toolResultRefs) && snapshot.toolResultRefs.length > 0) {
+    const existing = typeof snapshot.toolResultRefsOmitted === 'number' ? snapshot.toolResultRefsOmitted : 0;
+    snapshot.toolResultRefsOmitted = existing + snapshot.toolResultRefs.length;
+    snapshot.toolResultRefs = [];
+    const serialized = JSON.stringify(snapshot);
+    if (serialized.length <= maxChars) return serialized;
+  }
+  trimGaps(snapshot, MAX_GAPS_HARD, MAX_GAP_CHARS_HARD, false);
+  return JSON.stringify(snapshot);
+}
+
+function boundStateAttachment(raw: Record<string, unknown>, maxChars = MAX_STATE_ATTACHMENT_CHARS): string {
+  const snapshot: Record<string, unknown> = structuredClone(raw);
+  let serialized = JSON.stringify(snapshot);
+  if (serialized.length <= maxChars) return serialized;
+
+  const allRefs = Array.isArray(snapshot.toolResultRefs) ? [...snapshot.toolResultRefs] : undefined;
+  compactNonRefFields(snapshot, allRefs, maxChars);
+  fitToolResultRefs(snapshot, allRefs, maxChars);
+
+  serialized = JSON.stringify(snapshot);
+  if (serialized.length <= maxChars) return serialized;
+
+  return applyLastResortTrim(snapshot, maxChars);
+}
+
 /** No network calls or discovery: split metadata into bounded attachments without dropping rows. */
 function catalogAttachments(name: string, header: Record<string, unknown>, rows: unknown[]): CompactAttachment[] {
   const groups: unknown[][] = [[]];
@@ -144,7 +303,7 @@ export class WorkingStateTracker {
       ...(userSkills?.documents ?? []).map(skill => ({ name: skill.name, hash: skill.hash, onDemand: true, resourceReads: [...this.reads.values()].filter(read => read.kind === 'skill_resource' && read.skill === skill.name).length, resourcePathsRead: [...this.reads.values()].filter(read => read.kind === 'skill_resource' && read.skill === skill.name).map(read => read.path) })),
     ];
     return [
-      { name: workflow ? 'Current workflow state' : 'Current task state', content: JSON.stringify(snapshot) },
+      { name: workflow ? 'Current workflow state' : 'Current task state', content: boundStateAttachment(this.clean(snapshot)) },
       { name: 'Recent resource reads', content: JSON.stringify({ scope: 'host_managed_resource_tools', totalReadOperations: this.sequence, olderResourcesOmitted: Math.max(0, this.reads.size - recent.length), reads: recent }) },
       ...catalogAttachments('Loaded skills and resource usage', { invocationModel: 'host_builtin_and_on_demand_skill_loading' }, skillRows),
       ...catalogAttachments('Current tool and MCP catalog', { discovery: 'eager', deferredLoadingSupported: false, descriptions: 'current_api_tool_definitions', catalogHash: hash(visibleTools) }, visibleTools.map(tool => ({ name: tool.proxy_name, source: tool.source_slug, channel: tool.channel, bindingId: tool.id, revision: tool.revision, action: tool.action, dynamicAction: tool.dynamicAction ?? false, descriptionHash: hash(tool.description), schemaHash: hash(tool.inputSchema) }))),

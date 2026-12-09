@@ -452,10 +452,18 @@ export class InvestigationWorkflow implements SourceClient {
       const claims = this.reviewedAnalysis ? this.claims.filter(claim => this.reviewedAnalysis!.claimIds.includes(claim.id)) : this.claims;
       if (new Set(draft.claimIds).size !== draft.claimIds.length || draft.claimIds.some(id => !claims.some(c => c.id === id)) || claims.some(c => !draft.claimIds.includes(c.id))) throw new Error('draft_claim_set_mismatch');
       this.report = 'reports/' + this.trace.runId + '.md';
-      const statuses = { verified: '已核验', conflict: '证据冲突', insufficient: '证据不足' };
+      const statuses = { verified: '已核验', conflict: '证据冲突 · 待人工核验', insufficient: '待人工核验（自动门禁未通过）' };
       const narrative = this.reviewedAnalysis ? this.reviewedAnalysis.findings.map(finding => {
         const title = this.plan!.questions!.find(question => question.id === finding.questionId)!.question;
-        return `- ${title}（${statuses[finding.status]}）\n  ${finding.conclusion.replace(/\r?\n/g, ' ')}${finding.status === 'verified' ? ' [' + finding.claimIds.join('、') + ']' : ''}`;
+        const candidates = finding.status === 'verified'
+          ? []
+          : (this.collection?.questions.find(question => question.questionId === finding.questionId)?.candidates ?? [])
+              .filter(candidate => candidate.status === 'read' || candidate.status === 'evidence_found')
+              .slice(0, 6);
+        const refsLine = candidates.length
+          ? `\n  参考来源（待人工核验）：${candidates.map(candidate => `[${candidate.url}](${candidate.url})`).join(' · ')}`
+          : '';
+        return `- ${title}（${statuses[finding.status]}）\n  ${finding.conclusion.replace(/\r?\n/g, ' ')}${finding.status === 'verified' ? ' [' + finding.claimIds.join('、') + ']' : ''}${refsLine}`;
       }).join('\n') : draft.narrative!;
       const reasons: Record<string, string> = { candidate_coverage: '候选覆盖完成', no_new_candidates: '多策略搜索无新增结果', search_saturated: '已尝试多种搜索策略', search_limit: '达到单问题搜索上限', budget: '达到工具预算', source_unavailable: '来源或工具不可用', pending: '待查' };
       const sourceStates: Record<string, string> = { evidence_found: '已取得核验证据', read: '已读取，暂无核验证据', empty: '已读取，结果为空', failed: '无法访问', not_attempted: '未查' };
@@ -463,9 +471,10 @@ export class InvestigationWorkflow implements SourceClient {
       const approvedEvidence = new Set(claims.flatMap(claim => claim.evidenceIds));
       const approvedEvents = new Set(claims.map(claim => claim.eventId));
       const comparisons = this.reviewedAnalysis ? this.comparisons.filter(row => approvedEvents.has(row.eventId)) : this.comparisons;
-      const additional = this.reviewedAnalysis ? this.facts.evidence().filter(item => this.review.evidenceRefs.includes(item.id) && !approvedEvidence.has(item.id)) : [];
-      const auditText = additional.length ? '\n## 复核材料\n\n' + additional.map(item => `- [${item.id}](${item.signal.url}) · ${item.excerpt ?? item.signal.content.title}`).join('\n') + '\n' : '';
-      this.store.text(this.report, renderReport(this.task, claims, this.facts.evidence(), this.review, comparisons, this.gaps, this.trace.redactor.clean(narrative), this.mode) + this.trace.redactor.clean(progressText + auditText));
+      const additional = this.reviewedAnalysis ? this.facts.evidence().filter(item => !approvedEvidence.has(item.id) && (this.review.evidenceRefs.includes(item.id) || this.evidenceIds.includes(item.id))) : [];
+      const auditText = additional.length ? '\n## 复核材料（待人工核验）\n\n' + additional.map(item => `- [${item.id}](${item.signal.url})（${item.attribution} / ${item.timeStatus}）· ${item.excerpt ?? item.signal.content.title}`).join('\n') + '\n' : '';
+      const uniqueGaps = [...new Set(this.gaps)];
+      this.store.text(this.report, renderReport(this.task, claims, this.facts.evidence(), this.review, comparisons, uniqueGaps, this.trace.redactor.clean(narrative), this.mode) + this.trace.redactor.clean(progressText + auditText));
       if (this.reviewedAnalysis) this.store.write('comparisons/' + this.trace.runId + '.json', comparisons);
       this.store.write('claims/' + this.trace.runId + '.json', claims); this.drafted = true; this.reworkUnlocked = false;
       return { path: this.report, claimIds: claims.map(c => c.id), review: this.review.decision, gaps: this.gaps };

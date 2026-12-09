@@ -61,6 +61,7 @@ export interface RunSnapshot {
   id: string; task: AgentTask; profile: string; mode: 'live' | 'replay'; permission: Mode; status: RunStatus;
   createdAt: string; updatedAt: string; endedAt?: string; traceRunId?: string; langfuse?: RunLangfuseStatus; error?: string;
   activities: RunActivity[]; approvals: PendingRunApproval[]; gaps: string[]; claims: RunClaim[];
+  evidence?: RunClaimEvidence[];
   toolCalls: number; modelTurns: number; totalTokens: number; reportReady: boolean; stage: number;
   conversation?: boolean; messages?: ConversationMessage[]; revision?: number;
   model?: RunModelChoice;
