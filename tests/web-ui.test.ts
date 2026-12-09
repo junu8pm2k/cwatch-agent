@@ -1124,3 +1124,48 @@ check('integration','Web UI moves the spinner with the live stage and filters st
     assert.deepEqual(h.errors,[]);
   }finally{await h.close();}
 });
+
+check('integration', 'Web UI updates theme toggle labels, resets report copy feedback, and submits report follow-up on Ctrl+Enter', async () => {
+  const h = await browserHarness('ui-polish', webSignalFixture());
+  try {
+    await h.page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: h.app.origin });
+    await h.ui.open('web');
+
+    const themeToggle = h.page.locator('#theme-toggle');
+    assert.equal(await themeToggle.getAttribute('aria-label'), '切换为深色模式');
+    assert.equal(await themeToggle.getAttribute('title'), '切换为深色模式');
+    await themeToggle.click();
+    assert.equal(await h.page.evaluate(() => document.documentElement.dataset.theme), 'dark');
+    assert.equal(await themeToggle.getAttribute('aria-label'), '切换为浅色模式');
+    assert.equal(await themeToggle.getAttribute('title'), '切换为浅色模式');
+    await themeToggle.click();
+    assert.equal(await h.page.evaluate(() => document.documentElement.dataset.theme), 'light');
+    assert.equal(await themeToggle.getAttribute('aria-label'), '切换为深色模式');
+    assert.equal(await themeToggle.getAttribute('title'), '切换为深色模式');
+
+    await h.ui.start();
+    await h.ui.completed();
+    await h.ui.report();
+
+    const copyReport = h.page.locator('#copy-report');
+    const originalCopyLabel = await copyReport.textContent();
+    await copyReport.click();
+    await h.page.waitForFunction(() => {
+      const btn = document.getElementById('copy-report');
+      return btn?.textContent === '已复制' && btn.classList.contains('is-copied');
+    }, undefined, { timeout: 5000 });
+    await h.page.waitForFunction(expected => {
+      const btn = document.getElementById('copy-report');
+      return btn?.textContent === expected && !btn.classList.contains('is-copied');
+    }, originalCopyLabel, { timeout: 5000 });
+
+    const report = h.page.getByRole('region', { name: '报告标注与追问' });
+    const question = report.getByLabel('继续追问');
+    const prompt = '快捷键提交的追问需要核对哪些来源？';
+    await question.fill(prompt);
+    await question.press('Control+Enter');
+    await report.getByText(prompt, { exact: true }).waitFor();
+    await report.getByText(/这是离线演示报告/).waitFor();
+    assert.deepEqual(h.errors, []);
+  } finally { await h.close(); }
+});
