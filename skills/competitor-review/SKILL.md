@@ -27,8 +27,8 @@ Identify the claims, referenced sources, entity and product scope, and applicabl
 - Preserve words such as "new" or "newly added" as attributed source wording. Do not reinterpret them as an event occurring shortly before, after, or around the document's publication or excerpt date, including in parenthetical explanations. Without explicit event timing, neither an exact nor an approximate launch chronology is established.
 - Preserve the stated provenance of supplied material. A synthetic excerpt or user-provided document title does not establish an authentic official or first-hand source.
 - Distinguish support within the supplied material from verification of the real-world claim. A synthetic excerpt can support a claim within the exercise when its facts match the stated scope. External verification requires separate evidence.
-- Preserve contradictory evidence, uncertain identity matches, source failures, and missing coverage. Quarantine unverified anonymous rumors so they are never promoted into confirmed facts or customer-facing talking points.
-- Distinguish supported facts, marketing promises vs. documented terms/SLAs, commercial interpretations, and unsupported statements. Do not invent identifiers, dates, exchange rates, or results to fill a gap.
+- Preserve contradictory evidence, uncertain identity matches, source failures, and missing coverage. Quarantine unverified anonymous rumors and never promote them into confirmed facts or customer-facing talking points.
+- Distinguish supported facts, marketing promises, documented terms and SLAs, commercial interpretations, and unsupported statements. Do not invent identifiers, dates, exchange rates, or results to fill a gap.
 
 ## Return the assessment
 
