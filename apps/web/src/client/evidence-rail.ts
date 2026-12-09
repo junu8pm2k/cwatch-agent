@@ -1,9 +1,17 @@
-import type { RunClaimEvidence } from '@cwatch/core/types/runs';
+import type { RunClaimEvidence, RunSnapshot } from '@cwatch/core/types/runs';
 import { $, escapeHtml, isActiveRun, isInvestigation, safeUrl, state } from './state.ts';
 
 interface IndexedEvidence extends RunClaimEvidence {
   index: number;
-  claimId: string;
+  claimId?: string;
+}
+
+export function shouldShowEvidenceRail(run?: RunSnapshot): boolean {
+  if (!run) return false;
+  if (isInvestigation(run.task)) return true;
+  if (run.claims.some(claim => claim.evidence.length > 0)) return true;
+  if (run.evidence && run.evidence.length > 0) return true;
+  return run.gaps.length > 0 && run.task.allowedSources.length > 0;
 }
 
 const expandedEvidenceKeys = new Set<string>();
@@ -107,7 +115,9 @@ function timeStatusMeta(value: RunClaimEvidence['timeStatus']): { label: string;
 function renderEvidenceCard(item: IndexedEvidence, runId: string): string {
   const url = safeUrl(item.url);
   const domain = resolveDomain(item, url);
-  const glow = state.highlightedClaimId === item.claimId ? ' highlighted' : '';
+  const glow = item.claimId && state.highlightedClaimId === item.claimId ? ' highlighted' : '';
+  const standaloneClass = item.claimId ? '' : ' evidence-card-standalone';
+  const claimAttr = item.claimId ? ` data-evidence-claim="${escapeHtml(item.claimId)}"` : '';
   const excerpt = typeof item.excerpt === 'string' ? item.excerpt.trim() : '';
   const snapshotHash = typeof item.snapshotHash === 'string' ? item.snapshotHash.trim() : '';
   const snapshotFailed = item.snapshotVerified === false;
@@ -132,7 +142,7 @@ function renderEvidenceCard(item: IndexedEvidence, runId: string): string {
   const panelId = `evidence-detail-${item.index}`;
   const expanded = expandedEvidenceKeys.has(itemKey);
 
-  return `<div class="evidence-card${glow}" data-evidence-claim="${escapeHtml(item.claimId)}">
+  return `<div class="evidence-card${glow}${standaloneClass}"${claimAttr}>
     <div class="evidence-card-top">
       <span class="cite-index">[${item.index}]</span>
       <span class="evidence-source">${escapeHtml(item.source)}</span>
@@ -166,16 +176,12 @@ function renderEvidenceCard(item: IndexedEvidence, runId: string): string {
   </div>`;
 }
 
-/**
- * VerdaAI-inspired companion Evidence & Gaps rail shown exclusively for Competitor Investigations.
- * Kept hidden for Generic Agent conversations so chat remains a calm single-column stream.
- */
 export function renderEvidenceRail(): void {
   const rail = $('evidence-rail');
   bindEvidenceRailEvents(rail);
 
   const run = state.current;
-  if (!run || !isInvestigation(run.task)) {
+  if (!run || !shouldShowEvidenceRail(run)) {
     rail.hidden = true;
     rail.innerHTML = '';
     return;
@@ -187,28 +193,57 @@ export function renderEvidenceRail(): void {
   }
 
   rail.hidden = false;
-  const evidenceItems: IndexedEvidence[] = [];
+  const claimEvidenceItems: IndexedEvidence[] = [];
   let seq = 1;
   for (const claim of run.claims) {
     for (const ev of claim.evidence) {
-      evidenceItems.push({ index: seq++, claimId: claim.id, ...ev });
+      claimEvidenceItems.push({ index: seq++, claimId: claim.id, ...ev });
     }
   }
 
-  const evidenceHtml = evidenceItems.length
-    ? `<section class="rail-section">
+  const supplementalItems: IndexedEvidence[] = [];
+  for (const ev of run.evidence ?? []) {
+    supplementalItems.push({ index: seq++, ...ev });
+  }
+
+  let evidenceHtml = '';
+  if (claimEvidenceItems.length) {
+    evidenceHtml += `<section class="rail-section">
         <div class="rail-section-head">
           <h3>引用证据</h3>
-          <span class="rail-badge">${evidenceItems.length}</span>
+          <span class="rail-badge">${claimEvidenceItems.length}</span>
         </div>
         <div class="evidence-card-list">
-          ${evidenceItems.map(item => renderEvidenceCard(item, run.id)).join('')}
+          ${claimEvidenceItems.map(item => renderEvidenceCard(item, run.id)).join('')}
         </div>
-      </section>`
-    : `<section class="rail-section">
+      </section>`;
+    if (supplementalItems.length) {
+      evidenceHtml += `<section class="rail-section">
+        <div class="rail-section-head">
+          <h3>补充采集来源</h3>
+          <span class="rail-badge">${supplementalItems.length}</span>
+        </div>
+        <div class="evidence-card-list">
+          ${supplementalItems.map(item => renderEvidenceCard(item, run.id)).join('')}
+        </div>
+      </section>`;
+    }
+  } else if (supplementalItems.length) {
+    evidenceHtml = `<section class="rail-section">
+        <div class="rail-section-head">
+          <h3>引用证据</h3>
+          <span class="rail-badge">${supplementalItems.length}</span>
+        </div>
+        <div class="evidence-card-list">
+          ${supplementalItems.map(item => renderEvidenceCard(item, run.id)).join('')}
+        </div>
+      </section>`;
+  } else {
+    evidenceHtml = `<section class="rail-section">
         <h3>引用证据</h3>
         <p class="rail-empty">${isActiveRun(run) ? '采集与审阅完成后，已核验的来源证据会汇总在这里。' : '本次运行暂未产出结构化证据卡片，请查看正文报告与缺口说明。'}</p>
       </section>`;
+  }
 
   const gapsHtml = run.gaps.length
     ? `<section class="rail-section">

@@ -94,14 +94,16 @@ function collectEvidence(run: RunSnapshot): {
 } {
   const map = new Map<string, RunClaimEvidence>();
   const domains = new Set<string>();
+  const record = (ev: RunClaimEvidence): void => {
+    const key = ev.snapshotHash ? `${ev.url}|${ev.snapshotHash}` : `${ev.source}|${ev.url}|${ev.title}`;
+    if (!map.has(key)) map.set(key, ev);
+    const host = extractDomain(ev);
+    if (host) domains.add(host);
+  };
   for (const claim of run.claims) {
-    for (const ev of claim.evidence) {
-      const key = ev.snapshotHash ? `${ev.url}|${ev.snapshotHash}` : `${ev.source}|${ev.url}|${ev.title}`;
-      if (!map.has(key)) map.set(key, ev);
-      const host = extractDomain(ev);
-      if (host) domains.add(host);
-    }
+    for (const ev of claim.evidence) record(ev);
   }
+  for (const ev of run.evidence ?? []) record(ev);
   const unique = [...map.values()];
   return {
     unique,
@@ -322,6 +324,15 @@ function buildMarkdown(run: RunSnapshot, reportMarkdown: string): string {
         const hashNote = ev.snapshotHash ? ` · SHA-256 ${ev.snapshotHash.slice(0, 12)}${ev.snapshotVerified ? ' (已核验)' : ''}` : '';
         lines.push(`   - [${citeSeq++}] ${link}（${dateNote}${ev.provenance === 'fixture' ? ' · 合成快照' : ''}${hashNote}）`);
       }
+    });
+  } else if (stats.unique.length) {
+    lines.push('', '---', '', '## 引用证据来源', '');
+    stats.unique.forEach((ev, idx) => {
+      const safe = safeUrl(ev.url);
+      const link = safe ? `[${ev.source} · ${ev.title}](${safe})` : `${ev.source} · ${ev.title}`;
+      const dateNote = ev.publishedAt ? formatDate(ev.publishedAt) : '发布时间未知';
+      const hashNote = ev.snapshotHash ? ` · SHA-256 ${ev.snapshotHash.slice(0, 12)}${ev.snapshotVerified ? ' (已核验)' : ''}` : '';
+      lines.push(`- [${idx + 1}] ${link}（${dateNote}${ev.provenance === 'fixture' ? ' · 合成快照' : ''}${hashNote}）`);
     });
   }
 

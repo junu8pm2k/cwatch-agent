@@ -610,6 +610,259 @@ registerCase('integration', 'Evidence Rail and Langfuse header maintain theme pa
   }
 });
 
+registerCase('integration', 'Evidence Rail appears beside generic agent web answers and claim-less investigations, while staying hidden for local-only tasks', async () => {
+  const data = store();
+  const root = process.cwd();
+
+  const seedAgentWebRun = (): string => {
+    const runId = id();
+    const traceRunId = id();
+    const runStore = new FileStore(resolve(data.root, runId));
+    const snapshot: RunSnapshot = {
+      id: runId,
+      task: { kind: 'agent', taskId: 'agent-pricing-rail', instruction: 'deepseek API 价格', allowedSources: ['web'] },
+      profile: 'agent',
+      mode: 'live',
+      permission: 'explore',
+      status: 'complete',
+      createdAt: '2026-12-04T11:34:35.363Z',
+      updatedAt: '2026-12-04T11:35:23.089Z',
+      endedAt: '2026-12-04T11:35:23.088Z',
+      traceRunId,
+      activities: [],
+      approvals: [],
+      gaps: [],
+      claims: [],
+      evidence: [
+        {
+          source: 'web',
+          url: 'https://api-docs.deepseek.com/zh-cn/quick_start/pricing/',
+          title: 'DeepSeek 官方 API 文档：模型 & 价格',
+          publishedAt: null,
+          provenance: 'live',
+          retrievedAt: '2026-12-04T11:35:15.322Z',
+          excerpt: '模型价格单位均为人民币元 / 百万 tokens，包含空闲与高峰时段计费。',
+          domain: 'api-docs.deepseek.com',
+          snapshotHash: VALID_SHA256,
+          snapshotVerified: true,
+        },
+      ],
+      toolCalls: 2,
+      modelTurns: 3,
+      totalTokens: 18359,
+      reportReady: true,
+      stage: 5,
+      revision: 12,
+    };
+    runStore.text('responses/' + traceRunId + '.md', '## DeepSeek API 价格\n\n来源：[DeepSeek 官方 API 文档：模型 & 价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)');
+    runStore.write('summary.json', { view: snapshot, reportPath: 'responses/' + traceRunId + '.md' });
+    return runId;
+  };
+
+  const seedLocalAgentRun = (): string => {
+    const runId = id();
+    const traceRunId = id();
+    const runStore = new FileStore(resolve(data.root, runId));
+    const snapshot: RunSnapshot = {
+      id: runId,
+      task: { kind: 'agent', taskId: 'agent-local-only', instruction: '读取 README.md', allowedSources: [] },
+      profile: 'agent',
+      mode: 'live',
+      permission: 'explore',
+      status: 'complete',
+      createdAt: '2026-12-04T11:30:00.000Z',
+      updatedAt: '2026-12-04T11:30:05.000Z',
+      endedAt: '2026-12-04T11:30:05.000Z',
+      traceRunId,
+      activities: [],
+      approvals: [],
+      gaps: [],
+      claims: [],
+      toolCalls: 1,
+      modelTurns: 2,
+      totalTokens: 1200,
+      reportReady: true,
+      stage: 5,
+      revision: 4,
+    };
+    runStore.text('responses/' + traceRunId + '.md', '已读取 README.md。');
+    runStore.write('summary.json', { view: snapshot, reportPath: 'responses/' + traceRunId + '.md' });
+    return runId;
+  };
+
+  const seedClaimlessInvestigationRun = (): string => {
+    const runId = id();
+    const traceRunId = id();
+    const runStore = new FileStore(resolve(data.root, runId));
+    const snapshot: RunSnapshot = {
+      id: runId,
+      task: {
+        ...makeTask(),
+        taskId: 'inv-claimless-evidence',
+        competitor: { id: 'kimi', name: 'Kimi', aliases: [], domains: ['*'] },
+        product: 'Coding Plan',
+        allowedSources: ['web'],
+      },
+      profile: 'web',
+      mode: 'live',
+      permission: 'explore',
+      status: 'partial',
+      createdAt: '2026-12-03T00:39:48.775Z',
+      updatedAt: '2026-12-03T00:58:45.897Z',
+      endedAt: '2026-12-03T00:58:45.897Z',
+      traceRunId,
+      activities: [],
+      approvals: [],
+      gaps: ['web:ev-1: matched/unknown_time'],
+      claims: [],
+      evidence: [
+        {
+          source: 'web',
+          url: 'https://www.kimi.com/help/membership/membership-pricing',
+          title: 'Kimi 会员定价说明',
+          publishedAt: null,
+          provenance: 'live',
+          retrievedAt: '2026-12-03T00:44:00.326Z',
+          excerpt: '官方定价页面说明了各档套餐计费与刷新规则。',
+          domain: 'www.kimi.com',
+          snapshotHash: VALID_SHA256,
+          snapshotVerified: true,
+          attribution: 'matched',
+          timeStatus: 'unknown_time',
+        },
+      ],
+      toolCalls: 12,
+      modelTurns: 8,
+      totalTokens: 45000,
+      reportReady: true,
+      stage: 5,
+      revision: 20,
+      reportReview: { revision: 0 },
+      plan: {
+        taskId: 'inv-claimless-evidence',
+        objective: '核对 Kimi Coding Plan 定价',
+        sources: ['web'],
+        queries: ['Kimi Coding Plan pricing'],
+        evidenceRequirements: ['官方定价页'],
+        window: { start: '2026-11-21T00:00:00+08:00', end: '2026-11-28T00:00:00+08:00' },
+        questions: [{ id: 'q_kimi_price', question: 'Kimi Coding Plan 各档套餐价格是多少？', candidatesRequired: 1 }],
+      },
+      review: {
+        decision: 'needs_evidence',
+        issues: [
+          'q_kimi_price:evidence_support:官方定价页缺少 published_at，需人工确认生效时间。',
+          'q_kimi_price:insufficient',
+        ],
+        evidenceRefs: [],
+      },
+      assessment: {
+        collection: {
+          specifiedCoverage: { attempted: 0, total: 0 },
+          candidateCoverage: { covered: 1, total: 1 },
+          sources: [],
+          questions: [{
+            questionId: 'q_kimi_price',
+            question: 'Kimi Coding Plan 各档套餐价格是多少？',
+            required: 1,
+            stopReason: 'candidate_coverage',
+            candidates: [{ url: 'https://www.kimi.com/help/membership/membership-pricing', status: 'read' }],
+            rounds: [{ query: 'Kimi Coding Plan pricing', strategy: 'official_site', returned: 4, newCandidates: 4 }],
+          }],
+        },
+        findings: [{
+          questionId: 'q_kimi_price',
+          status: 'insufficient',
+          conclusion: '已读取官方定价说明页，但页面未标注发布日期，需人工核对购买页价格。',
+          claimIds: [],
+        }],
+        analysisCoverage: { questions: { processed: 1, total: 1 }, evidence: { linked: 0, total: 0 } },
+        review: [{
+          questionId: 'q_kimi_price',
+          checks: [
+            { dimension: 'scope', status: 'pass' },
+            { dimension: 'source_identity', status: 'pass' },
+            { dimension: 'citation', status: 'not_applicable' },
+            { dimension: 'evidence_support', status: 'issue', correction: '官方定价页缺少 published_at，需人工确认生效时间。' },
+            { dimension: 'conflicts_and_gaps', status: 'pass' },
+            { dimension: 'report_consistency', status: 'pass' },
+          ],
+          fixes: [{ dimension: 'evidence_support', correction: '官方定价页缺少 published_at，需人工确认生效时间。', claimIds: [], evidenceIds: [] }],
+        }],
+      },
+    };
+    runStore.text('reports/' + traceRunId + '.md', '# Kimi / Coding Plan 调查草稿\n\n官方页面未标明 published_at。');
+    runStore.write('summary.json', { view: snapshot, reportPath: 'reports/' + traceRunId + '.md' });
+    return runId;
+  };
+
+  const agentWebId = seedAgentWebRun();
+  const localAgentId = seedLocalAgentRun();
+  const claimlessInvId = seedClaimlessInvestigationRun();
+
+  const service = new RunService({ root, outputRoot: data.root });
+  const app = await startWebServer({ root, port: 0, service });
+  const browser = await chromium.launch({ executablePath: browserExecutable(), headless: true });
+  const pageErrors: string[] = [];
+  const consoleErrors: string[] = [];
+  try {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 1080 } });
+    const page = await context.newPage();
+    page.on('pageerror', error => pageErrors.push(String(error)));
+    page.on('console', msg => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
+    const ui = new WorkbenchPage(page, app.origin);
+
+    await page.goto(app.origin);
+    await page.locator(`[data-session-id="${agentWebId}"]`).click();
+    await page.getByText('本地服务已连接', { exact: true }).waitFor();
+    await page.locator('#evidence-rail .evidence-card').first().waitFor({ state: 'visible' });
+    assert.equal(await page.locator('.workbench').getAttribute('data-has-rail'), 'true');
+    assert.equal(await page.locator('#evidence-rail .evidence-card').count(), 1);
+    const agentCard = page.locator('#evidence-rail .evidence-card').first();
+    const agentCardText = await agentCard.innerText();
+    assert.ok(agentCardText.includes('api-docs.deepseek.com'));
+    assert.ok(agentCardText.includes('DeepSeek 官方 API 文档：模型 & 价格'));
+    assert.ok(agentCardText.includes('SHA-256 已核验'));
+    await agentCard.locator('.evidence-detail-toggle').click();
+    await agentCard.locator('.evidence-detail-panel').waitFor({ state: 'visible' });
+    assert.ok((await agentCard.locator('.evidence-detail-panel').innerText()).includes(VALID_SHA256));
+
+    await page.locator(`[data-session-id="${claimlessInvId}"]`).click();
+    await page.locator('#evidence-rail .evidence-card').first().waitFor({ state: 'visible' });
+    assert.equal(await page.locator('#evidence-rail .evidence-card').count(), 1);
+    assert.ok((await page.locator('#evidence-rail .evidence-card').first().innerText()).includes('Kimi 会员定价说明'));
+    assert.ok((await page.locator('.report-metrics-ribbon').innerText()).includes('1 份已验快照哈希'));
+
+    const gateText = await page.locator('.report-gate-card').innerText();
+    assert.ok(gateText.includes('证据支撑：官方定价页缺少 published_at'), 'Gate card should translate dimension label to Chinese');
+    assert.equal(gateText.includes('q_kimi_price:insufficient'), false, 'Gate card should suppress redundant raw questionId:insufficient lines');
+    assert.equal(gateText.includes('q_kimi_price:evidence_support:'), false, 'Gate card should replace raw questionId:dimension prefixes');
+
+    const findingCard = page.locator('.assessment-summary .finding-card').first();
+    await findingCard.waitFor({ state: 'visible' });
+    const findingText = await findingCard.innerText();
+    assert.ok(findingText.includes('待人工核验'));
+    assert.ok(findingText.includes('已读取官方定价说明页'));
+    assert.ok(findingText.includes('Kimi 会员定价说明'));
+    assert.equal(await findingCard.locator('a.finding-source-link').getAttribute('href'), 'https://www.kimi.com/help/membership/membership-pricing');
+
+    await findingCard.locator('[data-followup-question]').click();
+    assert.ok((await page.locator('#report-question').inputValue()).includes('Kimi Coding Plan 各档套餐价格是多少？'));
+    await findingCard.locator('[data-annotate-question]').click();
+    assert.equal(await page.locator('#annotation-editor').evaluate(el => (el as HTMLDetailsElement).open), true);
+    assert.equal(await page.locator('#annotation-quote').inputValue(), 'Kimi Coding Plan 各档套餐价格是多少？');
+
+    await page.locator(`[data-session-id="${localAgentId}"]`).click();
+    assert.equal(await page.locator('.workbench').getAttribute('data-has-rail'), 'false');
+    assert.equal(await page.locator('#evidence-rail').isVisible(), false);
+
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  } finally {
+    await browser.close();
+    await app.close();
+  }
+});
+
 const isMain = Boolean(process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url));
 if (isMain) {
   let passed = 0;
