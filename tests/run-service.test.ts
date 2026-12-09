@@ -267,3 +267,98 @@ check('integration', 'RunService plan and tool approvals wait without automatic 
     await service.close();
   }
 });
+
+check('integration', 'RunService projects verified web_fetch evidence cards for generic agent answers and restores them on restart', async () => {
+  const data = store();
+  const pricingUrl = 'https://api-docs.deepseek.com/zh-cn/quick_start/pricing/';
+  const uncitedHitUrl = 'https://thirdparty.example/deepseek-pricing-blog';
+  const service = new RunService({
+    root: process.cwd(),
+    outputRoot: resolve(data.root, 'runs'),
+    modelFactory: () => new ReplayModel([
+      { kind: 'call_tool', name: 'web_search', args: { query: 'DeepSeek API pricing', limit: 5 } },
+      { kind: 'call_tool', name: 'web_fetch', args: { url: pricingUrl } },
+      { kind: 'respond', text: `## DeepSeek API 价格\n\n来源：[DeepSeek 官方 API 文档：模型 & 价格](${pricingUrl})` },
+    ]),
+    configureRegistry: async (registry, signal) => {
+      await registry.register('web', 'builtin', {
+        listTools: async () => [
+          { name: 'web_search', namespace: 'native', description: 'mock search', action: 'collect', inputSchema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'number' } }, additionalProperties: false } },
+          { name: 'web_fetch', namespace: 'native', description: 'mock fetch', action: 'collect', inputSchema: { type: 'object', properties: { url: { type: 'string' } }, additionalProperties: false } },
+        ],
+        callTool: async (name) => name === 'web_search'
+          ? {
+              status: 'success_with_data',
+              provenance: 'live',
+              signals: [],
+              raw: JSON.stringify({ results: [{ url: uncitedHitUrl }] }),
+              searchResults: [
+                {
+                  url: uncitedHitUrl,
+                  title: 'Third-party Pricing Blog',
+                  snippet: 'Unofficial summary of API pricing.',
+                  published_at: null,
+                  retrieved_at: '2026-12-04T11:34:41.510Z',
+                },
+              ],
+            }
+          : {
+              status: 'success_with_data',
+              provenance: 'live',
+              signals: [],
+              raw: '# 模型 & 价格\n下表所列模型价格以“百万 tokens”为单位。',
+              pages: [
+                {
+                  url: pricingUrl,
+                  title: '',
+                  text: '[跳转到主要内容](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/#skip)\n# 模型 & 价格\n下表所列模型价格以“百万 tokens”为单位，包含输入缓存命中、输入缓存未命中与输出计费。',
+                  published_at: null,
+                  retrieved_at: '2026-12-04T11:35:15.322Z',
+                  truncated: false,
+                },
+              ],
+            },
+        close: async () => {},
+      }, signal);
+    },
+  });
+  let runId = '';
+  try {
+    const started = service.start({
+      profile: 'agent',
+      mode: 'replay',
+      permission: 'explore',
+      task: { kind: 'agent', taskId: 'agent-web-evidence-01', instruction: 'deepseek API 价格', allowedSources: ['web'] },
+    });
+    runId = started.id;
+    const done = await service.wait(runId);
+    assert.equal(done.status, 'complete', done.error);
+    assert.equal(done.claims.length, 0);
+    assert.equal(done.evidence?.length, 1, 'Fetched page should appear as a single verified evidence card without uncited search noise');
+    const card = done.evidence![0];
+    assert.equal(card.url, pricingUrl);
+    assert.equal(card.title, 'DeepSeek 官方 API 文档：模型 & 价格');
+    assert.equal(card.domain, 'api-docs.deepseek.com');
+    assert.equal(card.provenance, 'live');
+    assert.equal(card.snapshotVerified, true);
+    assert.ok(card.snapshotHash && card.snapshotHash.length === 64);
+    assert.ok(card.excerpt?.includes('百万 tokens'));
+  } finally {
+    await service.close();
+  }
+
+  const runStore = new FileStore(resolve(data.root, 'runs', runId));
+  const saved = runStore.read<{ view: RunSnapshot; reportPath?: string }>('summary.json', null!);
+  delete saved.view.evidence;
+  runStore.write('summary.json', saved);
+
+  const restored = new RunService({ root: process.cwd(), outputRoot: resolve(data.root, 'runs') });
+  try {
+    const view = restored.get(runId);
+    assert.equal(view.evidence?.length, 1);
+    assert.equal(view.evidence![0].url, pricingUrl);
+    assert.equal(view.evidence![0].snapshotVerified, true);
+  } finally {
+    await restored.close();
+  }
+});

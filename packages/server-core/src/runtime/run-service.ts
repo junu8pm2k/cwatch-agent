@@ -25,16 +25,9 @@ import { acquireHostLock, HostLockError, type HostLock } from './host-lock.ts';
 import type { Claim, Comparison, EventRecord, Evidence, FactVersion, Review } from '@cwatch/shared/intelligence/evidence';
 import { decideTaskIntent } from './task-intent.ts';
 import { addReportAnnotation, decideReportReply, readReview, reviewSummary, reviewView, saveReportSchema, saveReportVersion, writeReview, type ReportReviewRecord } from './report-review.ts';
+import { collectSupplementalRunEvidence, evidenceToCard } from './run-evidence.ts';
 
 export { HostLockError };
-
-function safeHostname(url: string): string | undefined {
-  try { return new URL(url).hostname.toLowerCase(); } catch { return undefined; }
-}
-function verifySnapshot(store: FileStore, item: Evidence): boolean {
-  try { const path = store.path(item.rawPath); return existsSync(path) && hash(readFileSync(path, 'utf8')) === item.snapshotHash; }
-  catch { return false; }
-}
 
 const genericTask = () => ({ kind: 'agent' as const, taskId: 'general-agent-task', instruction: '读取 README.md，说明项目能力和运行方法，并说明依据。', allowedSources: [] as string[] });
 const definitions = [
@@ -126,6 +119,16 @@ export class RunService {
             writeReview(data, review);
           }
           view.reportReview = reviewSummary(review);
+        }
+        if (view.evidence === undefined && view.traceRunId) {
+          const reportText = run.reportPath && existsSync(data.path(run.reportPath))
+            ? readFileSync(data.path(run.reportPath), 'utf8')
+            : view.messages?.filter(message => message.role === 'assistant').map(message => message.content).join('\n\n');
+          const restoredEvidence = collectSupplementalRunEvidence(data, view.traceRunId, view.claims, {
+            reportText,
+            isInvestigation: isInvestigationTask(view.task),
+          });
+          if (restoredEvidence.length) view.evidence = run.redactor.clean(restoredEvidence);
         }
         this.runs.set(view.id,run);this.persist(run);
       }
@@ -469,14 +472,7 @@ export class RunService {
         const claims=run.data.read<Claim[]>('claims/'+result.runId+'.json',[]),evidence=run.data.read<Evidence[]>('evidence/index.json',[]);
         run.view.claims=run.redactor.clean(claims.map(claim=>({id:claim.id,text:claim.text,evidence:claim.evidenceIds.flatMap(key=>{
           const item=evidence.find(e=>e.id===key);
-          if(!item)return [];
-          const domain=item.signal.entity.domain??safeHostname(item.signal.url);
-          return [{
-            source:item.signal.sourceSlug,url:item.signal.url,title:item.signal.content.title,publishedAt:item.signal.published_at,provenance:item.provenance,
-            retrievedAt:item.signal.retrieved_at,excerpt:item.excerpt??item.signal.content.value,
-            ...(domain?{domain}:{}),snapshotHash:item.snapshotHash,snapshotVerified:verifySnapshot(run.data,item),
-            attribution:item.attribution,timeStatus:item.timeStatus,
-          }];
+          return item ? [evidenceToCard(run.data, item)] : [];
         })})));
       }
       const persistedReview=run.data.read<(Review&{reworkCount?:number})|null>('reviews/'+result.runId+'.json',null);
@@ -499,6 +495,14 @@ export class RunService {
         }));
       }
     }
+    const reportText = result.response
+      ?? (result.report && existsSync(run.data.path(result.report)) ? readFileSync(run.data.path(result.report), 'utf8') : undefined);
+    const supplementalEvidence = collectSupplementalRunEvidence(run.data, result.runId, run.view.claims, {
+      reportText,
+      isInvestigation: isInvestigationTask(run.view.task),
+    });
+    if (supplementalEvidence.length) run.view.evidence = run.redactor.clean(supplementalEvidence);
+    else delete run.view.evidence;
   }
   private awaitApproval(run:Managed,request:ApprovalRequest,signal:AbortSignal):Promise<boolean | string>{
     signal.throwIfAborted();

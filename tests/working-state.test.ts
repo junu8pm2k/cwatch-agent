@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { hash, now, PlanSchema, type AgentState, type ExecutionState } from '@cwatch/core/types';
+import { PostCompactResultSchema } from '@cwatch/core/types/compaction';
 import { WorkingStateTracker, type WorkingStateInput } from '@cwatch/server-core/runtime/working-state';
 import { PrerequisiteManager } from '@cwatch/shared/agent/core/prerequisite-manager';
+import { SessionTranscript } from '@cwatch/shared/sessions/transcript';
+import { Redactor } from '@cwatch/shared/sessions/trace';
 import { ToolRegistry } from '@cwatch/shared/tools/registry';
 import { type SkillBundle } from '@cwatch/shared/skills/storage';
 import { check, CountingClient, fixture, json, store, task } from './harness.ts';
@@ -111,4 +114,51 @@ check('contract', 'Recent resources are bounded and source-supplied file or agen
   assert.equal(reads.reads.length, 6); assert.equal(reads.olderResourcesOmitted, 4); assert.equal(reads.totalReadOperations, 10);
   assert.equal(reads.reads[0].path, 'ref-9.md');
   assert.ok(h.tracker.attachments(h.input).every(item => item.content.length <= 24000));
+});
+
+check('contract', 'Long runs with many tool results, gaps, and review issues keep compaction state attachment within 24000 chars', async () => {
+  const h = await harness();
+  h.savePlan();
+  const transcript = new SessionTranscript(h.data, 'long-compact-run', new Redactor([]));
+  const sessionEntries: Record<string, unknown>[] = [
+    { type: 'session', id: 'long-compact-run', version: 1, timestamp: now(), cwd: process.cwd() },
+  ];
+  let parentId: string | null = null;
+  for (let i = 0; i < 160; i++) {
+    const entryId = 'entry-tool-' + String(i).padStart(4, '0');
+    sessionEntries.push({
+      type: 'message',
+      id: entryId,
+      parentId,
+      timestamp: now(),
+      message: {
+        role: 'toolResult',
+        toolCallId: 'chatcmpl-tool-' + String(i).padStart(16, '0'),
+        toolName: i % 2 === 0 ? 'web_fetch' : 'web_search',
+        content: [{ type: 'text', text: 'payload-' + i }],
+      },
+    });
+    parentId = entryId;
+    h.state.observations.push({ name: h.input.registry.list()[0].proxy_name, result: fixture() });
+    h.workflow.gaps.push(`web:ev-${String(i).padStart(20, '0')}: matched/unknown_time detail ${'g'.repeat(80)}`);
+  }
+  transcript.append(sessionEntries);
+  h.input.transcript = transcript;
+  h.workflow.analyzed = true;
+  h.workflow.claims = Array.from({ length: 40 }, (_, i) => ({ id: 'claim-ver-' + String(i).padStart(24, '0') }));
+  h.workflow.approvedClaimIds = ['claim-ver-000000000000000000000000'];
+  h.workflow.evidenceIds = Array.from({ length: 80 }, (_, i) => 'ev-' + String(i).padStart(24, '0'));
+  h.workflow.review = {
+    decision: 'needs_evidence',
+    issues: Array.from({ length: 20 }, (_, i) => `q_${i}:citation:${'详细修订说明'.repeat(40)}`),
+  };
+
+  const attachments = h.tracker.attachments(h.input);
+  assert.ok(attachments.every(item => item.content.length <= 24_000), 'Every compaction attachment must fit within 24000 chars');
+  const parsed = PostCompactResultSchema.parse({ attachments, hookResults: [], transcript: transcript.reference() });
+  const stateAttachment = JSON.parse(parsed.attachments[0].content);
+  assert.equal(stateAttachment.phases.analyzed, true);
+  assert.deepEqual(stateAttachment.approvedClaimIds, ['claim-ver-000000000000000000000000']);
+  assert.ok(stateAttachment.toolResultRefsOmitted > 0, 'Older toolResultRefs should be trimmed with an omitted count');
+  assert.equal(stateAttachment.toolResultRefs.at(-1)?.entryId, 'entry-tool-0159', 'Most recent toolResultRefs should be retained');
 });

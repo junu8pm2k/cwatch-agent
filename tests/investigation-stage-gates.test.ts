@@ -96,6 +96,68 @@ check('integration', 'Tracked investigation gates collection, measures search sa
   } finally { await registry.close(); }
 });
 
+check('integration', 'Tracked review preserves observed details and readable URLs for already-insufficient findings while deduplicating draft gaps', async () => {
+  const value = task(), data = store(), registry = new ToolRegistry();
+  const pricingUrl = 'https://nodejs.org/en/about';
+  value.allowedSources = ['web'];
+  value.evidencePolicy = { scope: 'prefer', sources: [] };
+  await registry.register('web', 'builtin', {
+    listTools: async () => createWebToolDefinitions(),
+    callTool: async (name): Promise<RetrievalResult> => name === 'web_search'
+      ? {
+          status: 'success_with_data', raw: '', signals: [], provenance: 'fixture',
+          searchResults: [{ url: pricingUrl, title: 'Official Pricing Page', snippet: 'Input $2 / Output $8', published_at: null, retrieved_at: value.window.end }],
+        }
+      : {
+          status: 'success_with_data', raw: 'pricing page body', signals: [], provenance: 'fixture',
+          pages: [{ url: pricingUrl, title: 'Official Pricing Page', text: 'Current pricing: Input $2 / Output $8.', published_at: null, retrieved_at: value.window.end, truncated: false }],
+        },
+    close: async () => {},
+  }, new AbortController().signal);
+  const tool = (name: string, args: Record<string, unknown> = {}): Decision => ({ kind: 'call_tool', name, args });
+  try {
+    const model = new ReplayModel([
+      tool('workflow__save_plan', {
+        taskId: value.taskId, objective: 'preserve manual-review findings', sources: value.allowedSources,
+        queries: ['pricing'], evidenceRequirements: ['pricing URL'], window: { start: value.window.start, end: value.window.end },
+        questions: [{ id: 'q_price', question: '窗口内价格与套餐条款是什么？', candidatesRequired: 1 }],
+      }),
+      tool('web_search', { query: 'pricing', limit: 3, questionId: 'q_price', strategy: 'official_site' }),
+      tool('web_fetch', { url: pricingUrl }),
+      tool('web_fetch', { url: pricingUrl }),
+      tool('workflow__analyze'),
+      tool('workflow__submit_analysis', {
+        findings: [{
+          questionId: 'q_price',
+          status: 'insufficient',
+          conclusion: '已读取官方定价页，显示当前输入 $2、输出 $8，但页面缺少 published_at。',
+          claimIds: [],
+        }],
+      }),
+      tool('workflow__review', {
+        assessments: [{
+          questionId: 'q_price',
+          checks: reviewChecks.map(c => c.dimension === 'evidence_support'
+            ? { ...c, status: 'issue', correction: '缺少可靠发布日期，需人工确认生效时间。' }
+            : c),
+        }],
+      }),
+      tool('workflow__draft', { claimIds: [] }),
+      { kind: 'respond', text: '已生成草稿。' },
+    ]);
+    const result = await runInvestigation(value, model, registry, data, 'replay');
+    assert.ok(result.report, result.error);
+    const report = readFileSync(data.path(result.report!), 'utf8');
+    assert.match(report, /已读取官方定价页，显示当前输入 \$2、输出 \$8/);
+    assert.match(report, /缺少可靠发布日期，需人工确认生效时间/);
+    assert.match(report, new RegExp(pricingUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    const discoveryCount = report.match(/web:discovery_only:/g)?.length ?? 0;
+    assert.equal(discoveryCount, 1, 'Duplicate discovery_only gaps should be deduplicated in draft report');
+  } finally {
+    await registry.close();
+  }
+});
+
 check('integration', 'Tracked collection auto-attributes fetched search results, allows parallel searches, blocks lazy single-search exit, and enforces search cap', async () => {
   const value = task(), data = store(), registry = new ToolRegistry();
   const entryUrl = 'https://nodejs.org/en/blog/release';
