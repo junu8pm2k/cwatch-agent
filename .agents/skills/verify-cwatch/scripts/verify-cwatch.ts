@@ -9,6 +9,7 @@ import { startWebServer } from '../../../../apps/web/src/server.ts';
 import { browserExecutable } from '../../../../tests/browser-fixture.ts';
 import { fixture } from '../../../../tests/harness.ts';
 import { WorkbenchPage } from '../../../../tests/web-ui-page.ts';
+import { formatCheckedAtLocal, utcInstantFromDate, type LocalCheckedAt, type UtcInstant } from './checked-at.ts';
 
 const ROOT = process.cwd();
 const BASE_DIR = resolve(ROOT, 'artifacts', 'verify-cwatch');
@@ -56,7 +57,27 @@ function inspectHostLock(): { exists: boolean; active: boolean; pid?: number; or
   }
 }
 
-async function probeOrigin(origin: string): Promise<Record<string, unknown>> {
+type LiveProbe = {
+  origin: string;
+  status: number;
+  profiles: number;
+  skills: number;
+  maxConcurrentRuns: number | undefined;
+  cspPresent: true;
+};
+
+type DoctorReport = {
+  ok: true;
+  checkedAt: UtcInstant;
+  checkedAtLocal: LocalCheckedAt;
+  nodeVersion: string;
+  gitHead: string;
+  browserExecutable: string;
+  defaultWebHostLock: ReturnType<typeof inspectHostLock>;
+  liveProbe?: LiveProbe;
+};
+
+async function probeOrigin(origin: string): Promise<LiveProbe> {
   const res = await fetch(new URL('/api/bootstrap', origin));
   assert.equal(res.status, 200, `GET /api/bootstrap returned ${res.status}`);
   const csp = res.headers.get('content-security-policy') ?? '';
@@ -80,7 +101,7 @@ async function probeOrigin(origin: string): Promise<Record<string, unknown>> {
   };
 }
 
-async function runDoctor(origin?: string): Promise<Record<string, unknown>> {
+async function runDoctor(origin?: string): Promise<DoctorReport> {
   const [major, minor] = process.versions.node.split('.').map(Number);
   assert.ok(major > 24 || (major === 24 && minor >= 5), `Node >=24.5 required, got ${process.versions.node}`);
 
@@ -99,9 +120,11 @@ async function runDoctor(origin?: string): Promise<Record<string, unknown>> {
   const browserPath = browserExecutable();
   assert.ok(browserPath, 'no Playwright/Edge/Chrome browser executable found');
 
-  const report: Record<string, unknown> = {
+  const checkedAt = new Date();
+  const report: DoctorReport = {
     ok: true,
-    checkedAt: new Date().toISOString(),
+    checkedAt: utcInstantFromDate(checkedAt),
+    checkedAtLocal: formatCheckedAtLocal(checkedAt),
     nodeVersion: process.versions.node,
     gitHead: gitHead(),
     browserExecutable: browserPath,
