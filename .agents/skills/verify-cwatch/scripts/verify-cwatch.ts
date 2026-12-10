@@ -207,26 +207,21 @@ async function runWebDemo(runId: string): Promise<void> {
     await ctx.page.goto(ctx.origin);
     await ctx.page.getByText('本地服务已连接', { exact: true }).waitFor();
 
-    // Open demo investigation from the user-facing example card.
     await ctx.page.getByRole('button', { name: /演示完整调查流程/ }).click();
     await ctx.page.locator('#investigation-fields').waitFor({ state: 'visible' });
     await ctx.page.screenshot({ path: resolve(ctx.proofDir, '01-confirm-investigation.png'), fullPage: true });
 
-    // Start run and wait for completion + report tab.
     await ctx.ui.start();
     await ctx.ui.completed();
     await ctx.ui.report();
     await ctx.page.locator('#evidence-rail').waitFor({ state: 'visible' });
     await ctx.page.screenshot({ path: resolve(ctx.proofDir, '02-completed-report.png'), fullPage: true });
 
-    // Capture accessible snapshot of the main workbench.
     const ariaSnapshot = await ctx.page.locator('#main').ariaSnapshot();
     writeFileSync(resolve(ctx.proofDir, '02-completed-report.aria.txt'), ariaSnapshot, 'utf8');
 
-    // Save to "我的调研" and verify second user-facing view after reload.
     await ctx.ui.saveReport();
 
-    // Export all 5 formats from the Export Draft modal.
     await ctx.page.locator('#export-run').click();
     const exportModal = ctx.page.locator('#export-modal');
     await exportModal.waitFor({ state: 'visible' });
@@ -253,7 +248,6 @@ async function runWebDemo(runId: string): Promise<void> {
     await ctx.page.keyboard.press('Escape');
     await exportModal.waitFor({ state: 'hidden' });
 
-    // Verify on-disk side effects before reload.
     const runs = ctx.service.list();
     assert.equal(runs.length, 1, 'expected exactly 1 persisted run in isolated outputRoot');
     const savedRun = runs[0];
@@ -266,7 +260,6 @@ async function runWebDemo(runId: string): Promise<void> {
     const traceDoc = JSON.parse(readFileSync(tracePath, 'utf8')) as { integrity?: { valid?: boolean } };
     assert.equal(traceDoc.integrity?.valid, true, 'expected valid structured trace integrity');
 
-    // Reload browser and open saved run via "我的调研" (second-view persistence proof).
     await ctx.page.reload();
     await ctx.page.getByText('本地服务已连接', { exact: true }).waitFor();
     await ctx.ui.openSavedRun(savedRun.id);
@@ -274,7 +267,6 @@ async function runWebDemo(runId: string): Promise<void> {
     await ctx.ui.report();
     await ctx.page.screenshot({ path: resolve(ctx.proofDir, '04-reloaded-saved-run.png'), fullPage: true });
 
-    // Mobile overflow sanity check.
     await ctx.page.setViewportSize({ width: 390, height: 844 });
     const mobileOverflow = await ctx.page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
     assert.equal(mobileOverflow, false, 'expected zero horizontal overflow at 390px viewport');
@@ -307,7 +299,6 @@ async function runWebDemo(runId: string): Promise<void> {
     return manifest;
   });
 
-  // Post-cleanup survival verification.
   assert.equal(existsSync(tmpDir), false, 'cleanup failed: tmpDir still exists');
   assert.equal(existsSync(resolve(proofDir, 'manifest.json')), true, 'cleanup ate proof manifest.json');
   console.log(JSON.stringify({ gate: 'PASS', proofDir, tmpCleaned: !existsSync(tmpDir), summary: result }, null, 2));
@@ -324,7 +315,6 @@ async function runWebConnections(runId: string): Promise<void> {
     const panel = ctx.page.locator('#connections-panel');
     await panel.waitFor({ state: 'visible' });
 
-    // Confirm API reflects real built-in skills and sanitized extension state.
     const extRes = await fetch(new URL('/api/extensions', ctx.origin));
     assert.equal(extRes.status, 200, 'GET /api/extensions failed');
     const extData = (await extRes.json()) as { skills?: Array<{ name: string }> };
@@ -334,7 +324,6 @@ async function runWebConnections(runId: string): Promise<void> {
     const ariaSnapshot = await panel.ariaSnapshot();
     writeFileSync(resolve(ctx.proofDir, '01-connections-panel.aria.txt'), ariaSnapshot, 'utf8');
 
-    // Open the detail modal for a built-in skill if rendered.
     const firstSkill = extData.skills[0].name;
     const skillRes = await fetch(new URL(`/api/extensions/skills/${firstSkill}`, ctx.origin));
     assert.equal(skillRes.status, 200, `GET /api/extensions/skills/${firstSkill} failed`);
@@ -387,7 +376,6 @@ async function runCliDemo(runId: string): Promise<void> {
   try {
     const doctor = await runDoctor();
 
-    // 1. Generic agent replay
     const agentOut = resolve(tmpDir, 'cli-agent');
     const agentRun = runCliJson([
       'run',
@@ -403,7 +391,6 @@ async function runCliDemo(runId: string): Promise<void> {
     const agentTrace = runCliJson(['trace', '--out', agentOut, '--run', String(agentRun.json.runId)]);
     assert.equal((agentTrace.json.integrity as { valid?: boolean })?.valid, true, 'expected valid agent trace integrity');
 
-    // 2. Investigation replay + inspect + replay + trace + recover
     const invOut = resolve(tmpDir, 'cli-investigation');
     const invRun = runCliJson([
       'run',
@@ -455,7 +442,6 @@ async function runCliDemo(runId: string): Promise<void> {
     };
     writeFileSync(resolve(proofDir, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf8');
 
-    // Clean tmpDir before post-cleanup assertion.
     rmSync(tmpDir, { recursive: true, force: true });
     assert.equal(existsSync(tmpDir), false, 'cleanup failed: tmpDir still exists');
     assert.equal(existsSync(resolve(proofDir, 'manifest.json')), true, 'cleanup ate proof manifest.json');
